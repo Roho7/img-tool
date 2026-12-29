@@ -1,6 +1,6 @@
 namespace img
 
-priv fn read(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
+pub fn read(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
     std.sys.Fs.read(path) catch {
         e => fail Failure {
             code: .ReadFailed,
@@ -9,7 +9,7 @@ priv fn read(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
     }
 }
 
-priv fn write(path: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails { Failure } {
+pub fn write(path: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails { Failure } {
     try {
         if (try std.path.parent(path)).ok() is .Some(dir) && !dir.is_empty() { std.sys.Fs.make_dir_all(dir)? }
         std.sys.Fs.write(path, bytes)?
@@ -61,10 +61,11 @@ pub fn run(job: Job) -> RunReport needs { std.sys.Fs, Native } fails { Failure }
     }
 }
 
-priv fn execute(command: Cli) -> str needs { std.sys.Fs, Native } fails { Failure } {
+priv fn execute(command: Cli) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, Native } fails { Failure } {
     match command {
         .Info(args) => std.json.encode(info(args.input)?),
         .Run(args) => std.json.encode(run(Job.parse(args)?)?),
+        .Render(args) => std.json.encode(render(RenderJob.parse(args)?)?),
     }
 }
 
@@ -81,7 +82,7 @@ priv fn refuse(f: Failure) -> u8 needs { std.sys.Stdio } {
     f.code.exit_status()
 }
 
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } {
     let spec = cli.with_error_style(cli.describe<Cli>("img"), .Compact { prefix: "" })
     let command = try { cli.parse_spec<Cli>(move spec, std.os.args())? } catch {
         cli.Usage { message, code, .. } => {

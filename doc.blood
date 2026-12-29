@@ -1,0 +1,121 @@
+namespace img
+
+pub struct Doc {
+    dir: str,
+    index: str,
+    name: str,
+}
+
+@derive(Copy, Eq, Show)
+pub struct CanvasSize {
+    w: u32,
+    h: u32,
+}
+
+pub const INDEX: str = "index.html"
+priv const MAX_SIDE: f64 = 16384.0
+
+priv fn leaf(path: str) -> str {
+    match (try std.text.rfind(path, "/")).ok() {
+        .Some(slash) => path[slash + 1..].clone(),
+        .None => path.clone(),
+    }
+}
+
+pub fn doc_name(dir: str) -> str {
+    let last = leaf(dir)
+    match (try std.text.rfind(last, ".")).ok() {
+        .Some(dot) if dot > 0 => last[..dot].clone(),
+        _ => last,
+    }
+}
+
+pub fn Doc.at(dir: str) -> Doc {
+    Doc { dir: dir.clone(), index: std.path.join(dir, INDEX), name: doc_name(dir) }
+}
+
+pub fn Doc.locate(given: str) -> Doc needs { std.sys.Fs } fails { Failure } {
+    let missing = Failure {
+        code: .ReadFailed,
+        message: "cannot open the doc '$given'. Give a directory that holds $INDEX, or the path of that $INDEX.",
+    }
+    let found = try {
+        let path = std.sys.Fs.resolve(given)?
+        let dir = if std.sys.Fs.stat(path)?.kind is .Dir { path } else {
+            if leaf(path) != INDEX { fail missing }
+            std.path.parent(path)?
+        }
+        if !std.sys.Fs.exists(std.path.join(dir, INDEX))? { fail missing }
+        dir
+    } catch {
+        std.sys.IoError { .. } | NotFound => fail missing,
+        Failure { code, message } => fail Failure { code, message },
+    }
+    Doc.at(found)
+}
+
+priv fn pixels(value: str) -> Option<u32> {
+    let number = (try std.text.strip_suffix(std.text.trim(value), "px")).ok()?
+    let size = (try std.num.parse_f64(std.text.trim(number))).ok()?
+    if size >= 1.0 && size <= MAX_SIDE { .Some((size + 0.5).to_u64().to_u32()) } else { .None }
+}
+
+@derive(Copy)
+priv struct Sides {
+    w: Option<u32> = .None,
+    h: Option<u32> = .None,
+}
+
+priv fn Sides.read(mut s: Sides, declarations: str) {
+    for declaration in declarations.split(";") {
+        let .Some(colon) = (try std.text.find(declaration, ":")).ok() else { continue }
+        let property = std.text.ascii_lower_str(std.text.trim(declaration[..colon]))
+        let size = pixels(declaration[colon + 1..])
+        if property == "width" && size.is_some() { s.w = size }
+        if property == "height" && size.is_some() { s.h = size }
+    }
+}
+
+priv fn Sides.read_rules(mut s: Sides, html: str) {
+    let selector = "#canvas"
+    loop (from: u64 = 0) {
+        let .Some(at) = (try std.text.find_from(html, selector, from)).ok() else { break }
+        let after = at + selector.len()
+        let open = std.text.find_byte_from(html, after) { b => !std.text.is_ascii_space(b) } ?? html.len()
+        if open < html.len() && html.byte(open) == '{' {
+            let close = (try std.text.find_from(html, "}", open)).ok() ?? html.len()
+            s.read(html[open + 1..close])
+        }
+        continue(after)
+    }
+}
+
+priv fn attribute(tag: str, name: str) -> Option<str> {
+    let at = (try std.text.find(tag, " $name=")).ok()?
+    let start = at + name.len() + 2
+    if start >= tag.len() { return .None }
+    let quote = tag.byte(start)
+    if quote == '"' || quote == '\'' {
+        let end = std.text.find_byte_from(tag, start + 1) { b => b == quote }?
+        return .Some(tag[start + 1..end].clone())
+    }
+    let end = std.text.find_byte_from(tag, start) { b => std.text.is_ascii_space(b) } ?? tag.len()
+    .Some(tag[start..end].clone())
+}
+
+priv fn canvas_tag(html: str) -> Option<str> {
+    loop (from: u64 = 0) {
+        let at = (try std.text.find_from(html, "<main", from)).ok()?
+        let end = (try std.text.find_from(html, ">", at)).ok()?
+        let tag = html[at..end].clone()
+        if attribute(tag, "id") is .Some(id) && id == "canvas" { break .Some(tag) }
+        continue(end)
+    }
+}
+
+pub fn canvas_size(html: str) -> Option<CanvasSize> {
+    let sides = Sides {}
+    sides.read_rules(html)
+    if canvas_tag(html) is .Some(tag) && attribute(tag, "style") is .Some(inline) { sides.read(inline) }
+    .Some(CanvasSize { w: sides.w?, h: sides.h? })
+}

@@ -38,11 +38,23 @@ pub struct RunArgs {
     timings: bool,
 }
 
+@derive(cli.Command)
+pub struct RenderArgs {
+    @cli.Command(positional: true, help: "Doc directory, or its index.html")
+    doc: str,
+    @cli.Command(short: "o", help: "File to write; its extension picks the format")
+    output: str,
+    @cli.Command(value_name: "N", help: "Device pixels per CSS pixel, 1 to 8 (default 2)")
+    scale: Option<str>,
+}
+
 /// Crop, cut out the subject, resize and convert an image. Prints one JSON object.
 @derive(cli.Command)
 pub enum Cli {
     /// Print an image's format and size as JSON.
     Info(InfoArgs),
+    /// Render an HTML doc's #canvas to an image with headless Chrome.
+    Render(RenderArgs),
     @cli.Command(root: true)
     Run(RunArgs),
 }
@@ -81,7 +93,7 @@ priv fn crop_of(args: RunArgs) -> Option<Crop> fails { Failure } {
     })
 }
 
-priv fn whole_number(flag: str, text: str, lowest: u32, highest: u32) -> u32 fails { Failure } {
+pub fn whole_number(flag: str, text: str, lowest: u32, highest: u32) -> u32 fails { Failure } {
     let digits_only = !text.is_empty() && text.find_byte_from(0) { b => !std.text.is_ascii_digit(b) }.is_none()
     match (try std.num.parse_u32(text)).ok() {
         .Some(n) if digits_only && n >= lowest && n <= highest => n,

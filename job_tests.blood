@@ -3,7 +3,7 @@ namespace img
 priv fn job(line: str) -> Job fails { Failure, cli.Usage } {
     match cli.parse<Cli>(line.split(" "))? {
         .Run(args) => Job.parse(args)?,
-        .Info(_) => fail usage("not a run"),
+        _ => fail usage("not a run"),
     }
 }
 

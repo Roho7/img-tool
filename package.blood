@@ -1,7 +1,7 @@
 Package {
     name: "img"
     entry: "img.main"
-    caps: [.Fs, .Stdio, .Env]
+    caps: [.Fs, .Stdio, .Env, .Process]
     deps: [Dep { name: "image", source: .Blood }]
     ffi: .Some { value: Ffi {
         symbols: ["img_remove_background", "img_probe", "img_decode", "img_encode"]
