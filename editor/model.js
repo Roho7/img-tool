@@ -228,14 +228,14 @@ function tidy(root) {
   }
 }
 
+export function selectionIndices() {
+  const order = layers();
+  return ed.selection.map((el) => order.indexOf(el));
+}
+
 export function snapshot() {
   tidy(ed.canvas);
-  const order = layers();
-  return {
-    html: ed.canvas.innerHTML,
-    style: ed.canvas.getAttribute('style'),
-    sel: ed.selection.map((el) => order.indexOf(el)),
-  };
+  return { html: ed.canvas.innerHTML, style: ed.canvas.getAttribute('style'), sel: selectionIndices() };
 }
 
 function syncAttributes(from, to) {
@@ -276,7 +276,9 @@ export function morph(html, style) {
 export function restore(snap) {
   morph(snap.html, snap.style);
   const order = layers();
-  ed.selection = snap.sel.map((i) => order[i]).filter((el) => el && !isLocked(el));
+  // Layers that survived stay selected. Otherwise fall back to what the snapshot had.
+  const kept = ed.selection.filter((el) => el.isConnected);
+  ed.selection = (kept.length ? kept : snap.sel.map((i) => order[i])).filter((el) => el && !isLocked(el));
   emit('doc');
   emit('selection');
 }

@@ -60,6 +60,10 @@ function renderSelection() {
   place(frame, box);
   const { s, tx, ty } = ed.view;
   frame.classList.toggle('small', Math.min(box.w, box.h) * s < 28);
+  for (const [axis, size] of [['x', box.w * s], ['y', box.h * s]]) {
+    frame.classList.toggle(`thin-${axis}`, size < 24 && size > 8);
+    frame.classList.toggle(`hair-${axis}`, size <= 8);
+  }
   const turn = Math.round((box.rot || 0) / 45);
   if (turn !== cursorTurn) {
     cursorTurn = turn;
@@ -68,7 +72,8 @@ function renderSelection() {
     });
   }
   const bounds = aabb(box);
-  badge.textContent = `${fmt(box.w)} × ${fmt(box.h)}`;
+  const label = `${fmt(box.w)} × ${fmt(box.h)}`;
+  if (badge.textContent !== label) badge.textContent = label;
   badge.style.transform = `translate(${tx + (bounds.x + bounds.w / 2) * s}px, ${ty + (bounds.y + bounds.h) * s + 8}px) translateX(-50%)`;
 }
 

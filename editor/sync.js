@@ -3,7 +3,6 @@ import { commit } from './history.js';
 import { layers, morph, mount, select, serialize, splitSource } from './model.js';
 
 const SAVE_DELAY = 300;
-const POLL_INTERVAL = 500;
 
 let version = null;
 let dirty = false;
@@ -136,7 +135,11 @@ on('mode', (mode) => {
 });
 
 export function startPolling() {
-  setInterval(poll, POLL_INTERVAL);
+  new Worker('/editor/heartbeat.js').onmessage = poll;
+  // Closing the window inside the autosave delay must not drop the last edit.
+  window.addEventListener('pagehide', () => {
+    if (dirty && !reloadPending) fetch('/api/doc', { method: 'PUT', body: serialize(), keepalive: true });
+  });
 }
 
 export async function exportDoc() {

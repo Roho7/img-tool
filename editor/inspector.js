@@ -236,6 +236,8 @@ function onChange(e) {
   } else return;
   commit();
   sync();
+  // A focused select would keep eating the arrow keys and Cmd+Z meant for the canvas.
+  if (t instanceof HTMLSelectElement) t.blur();
 }
 
 function onKeyDown(e) {
@@ -285,7 +287,10 @@ function onScrub(e) {
     label.removeEventListener('pointerup', onUp);
     label.removeEventListener('pointercancel', onUp);
     document.body.classList.remove('scrubbing');
-    if (moved) commit();
+    if (!moved) return;
+    // The click that ends a scrub would focus the field through its <label>.
+    label.addEventListener('click', (c) => c.preventDefault(), { once: true });
+    commit();
   };
   label.addEventListener('pointermove', onMove);
   label.addEventListener('pointerup', onUp);

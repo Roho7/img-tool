@@ -1,5 +1,5 @@
 import { ed, emit } from './core.js';
-import { commit } from './history.js';
+import { commit, rememberSelection } from './history.js';
 import { freeze, invalidate, isHidden, isLocked, layers, makeScalable, select, setGeom } from './model.js';
 import { selectionBox } from './overlay.js';
 
@@ -22,6 +22,7 @@ export function nudge(dx, dy) {
 
 export function remove() {
   if (!ed.selection.length) return;
+  rememberSelection();
   for (const el of ed.selection) el.remove();
   select([]);
   commit();

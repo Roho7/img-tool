@@ -232,6 +232,12 @@ body.scrubbing, body.scrubbing * { cursor: ew-resize !important; }
 .ov-h-s { left: 8px; right: 8px; bottom: -5px; height: 10px; }
 .ov-h-w { top: 8px; bottom: 8px; left: -5px; width: 10px; }
 .ov-h-e { top: 8px; bottom: 8px; right: -5px; width: 10px; }
+/* A corner's hit area is 16px. On a box thinner than that it would swallow the short
+   edges, so those edges go on top and leave the corners their visible 8px squares. */
+.ov-frame.thin-y .ov-h-e, .ov-frame.thin-y .ov-h-w { top: 4px; bottom: 4px; z-index: 1; }
+.ov-frame.thin-x .ov-h-n, .ov-frame.thin-x .ov-h-s { left: 4px; right: 4px; z-index: 1; }
+.ov-frame.hair-y .ov-h-e, .ov-frame.hair-y .ov-h-w { top: -1px; bottom: -1px; z-index: 1; }
+.ov-frame.hair-x .ov-h-n, .ov-frame.hair-x .ov-h-s { left: -1px; right: -1px; z-index: 1; }
 .ov-rot-stem { position: absolute; left: 50%; top: -22px; width: 1px; height: 22px; margin-left: -0.5px; background: var(--accent); }
 .ov-rot {
   position: absolute;
