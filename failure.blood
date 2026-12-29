@@ -1,0 +1,43 @@
+namespace img
+
+@derive(Copy, Eq, Show)
+pub enum Code {
+    Usage,
+    ReadFailed,
+    DecodeFailed,
+    UnsupportedFormat,
+    NoSubject,
+    RemoveBgFailed,
+    CropOutOfBounds,
+    ResizeFailed,
+    EncodeFailed,
+    WriteFailed,
+}
+
+pub fn Code.name(c: Code) -> str {
+    match c {
+        .Usage => "usage",
+        .ReadFailed => "read_failed",
+        .DecodeFailed => "decode_failed",
+        .UnsupportedFormat => "unsupported_format",
+        .NoSubject => "no_subject",
+        .RemoveBgFailed => "remove_bg_failed",
+        .CropOutOfBounds => "crop_out_of_bounds",
+        .ResizeFailed => "resize_failed",
+        .EncodeFailed => "encode_failed",
+        .WriteFailed => "write_failed",
+    }
+}
+
+pub fn Code.exit_status(c: Code) -> u8 {
+    if c is .Usage { 2 } else { 1 }
+}
+
+pub struct Failure {
+    code: Code,
+    message: str,
+}
+
+pub fn usage(move message: str) -> Failure {
+    Failure { code: .Usage, message }
+}

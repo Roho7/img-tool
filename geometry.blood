@@ -1,0 +1,128 @@
+namespace img
+
+const FULL: u64 = 10_000
+
+@derive(Copy, Eq, Show)
+pub enum Edge {
+    Px(u32),
+    Pct(u32),
+}
+
+@derive(Copy, Eq, Show)
+pub struct Crop {
+    top: Edge,
+    bottom: Edge,
+    left: Edge,
+    right: Edge,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Fit { Stretch, Contain, Cover }
+
+@derive(Copy, Eq, Show)
+pub enum Resize {
+    Width(u32),
+    Height(u32),
+    Both { w: u32, h: u32, fit: Fit },
+}
+
+@derive(Copy, Eq, Show)
+pub struct Region {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+}
+
+@derive(Copy, Eq, Show)
+pub struct ResizePlan {
+    source: Region,
+    w: u32,
+    h: u32,
+}
+
+priv fn hundredths(text: str) -> Option<u32> {
+    let parts = text.split(".")
+    if parts.len() > 2 || parts[0].is_empty() { return .None }
+    let whole = (try std.num.parse_u32(parts[0])).ok()?
+    let fraction: u32 = if parts.len() == 1 { 0 } else {
+        let digits = parts[1]
+        if digits.is_empty() || digits.len() > 2 { return .None }
+        let n = (try std.num.parse_u32(digits)).ok()?
+        if digits.len() == 1 { n * 10 } else { n }
+    }
+    if whole > 100 { return .None }
+    .Some(whole * 100 + fraction)
+}
+
+pub fn Edge.parse(text: str) -> Option<Edge> {
+    if text.ends_with("%") {
+        let points = hundredths(text[..text.len() - 1])?
+        if points.to_u64() > FULL { return .None }
+        return .Some(.Pct(points))
+    }
+    .Some(.Px((try std.num.parse_u32(text)).ok()?))
+}
+
+pub fn Edge.pixels(e: Edge, extent: u32) -> u64 {
+    match e {
+        .Px(n) => n.to_u64(),
+        .Pct(points) => (extent.to_u64() * points.to_u64() + FULL / 2) / FULL,
+    }
+}
+
+pub fn Crop.bounds(c: Crop, w: u32, h: u32) -> Region fails { Failure } {
+    let left = c.left.pixels(w)
+    let right = c.right.pixels(w)
+    let top = c.top.pixels(h)
+    let bottom = c.bottom.pixels(h)
+    if left + right >= w.to_u64() {
+        fail Failure {
+            code: .CropOutOfBounds,
+            message: "--crop-left ($left px) plus --crop-right ($right px) leaves nothing of the $w px width. Crop less than $w px in total across the two.",
+        }
+    }
+    if top + bottom >= h.to_u64() {
+        fail Failure {
+            code: .CropOutOfBounds,
+            message: "--crop-top ($top px) plus --crop-bottom ($bottom px) leaves nothing of the $h px height. Crop less than $h px in total across the two.",
+        }
+    }
+    Region {
+        x: left.to_u32(),
+        y: top.to_u32(),
+        w: (w.to_u64() - left - right).to_u32(),
+        h: (h.to_u64() - top - bottom).to_u32(),
+    }
+}
+
+priv fn scaled(length: u32, to: u32, from: u32) -> u32 {
+    let n = (length.to_u64() * to.to_u64() + from.to_u64() / 2) / from.to_u64()
+    std.num.clamp(n, 1, std.u32.MAX.to_u64()).to_u32()
+}
+
+pub fn Resize.plan(r: Resize, w: u32, h: u32) -> ResizePlan {
+    let whole = Region { x: 0, y: 0, w, h }
+    match r {
+        .Width(to) => ResizePlan { source: whole, w: to, h: scaled(h, to, w) },
+        .Height(to) => ResizePlan { source: whole, w: scaled(w, to, h), h: to },
+        .Both { w: to_w, h: to_h, fit } => {
+            let source_is_wider = w.to_u64() * to_h.to_u64() > h.to_u64() * to_w.to_u64()
+            match fit {
+                .Stretch => ResizePlan { source: whole, w: to_w, h: to_h },
+                .Contain => if source_is_wider {
+                    ResizePlan { source: whole, w: to_w, h: scaled(h, to_w, w) }
+                } else {
+                    ResizePlan { source: whole, w: scaled(w, to_h, h), h: to_h }
+                },
+                .Cover => if source_is_wider {
+                    let kept = std.num.min(scaled(h, to_w, to_h), w)
+                    ResizePlan { source: Region { x: (w - kept) / 2, y: 0, w: kept, h }, w: to_w, h: to_h }
+                } else {
+                    let kept = std.num.min(scaled(w, to_h, to_w), h)
+                    ResizePlan { source: Region { x: 0, y: (h - kept) / 2, w, h: kept }, w: to_w, h: to_h }
+                },
+            }
+        },
+    }
+}

@@ -1,0 +1,45 @@
+namespace img
+
+pub extern service Native {
+    fn remove_background(mut rgba: [u8], w: u32, h: u32) -> i32 = "img_remove_background"
+    fn probe(bytes: [u8], mut w: u32, mut h: u32, mut has_alpha: u32, mut orientation: u32, mut ext: [u8]) -> i32 = "img_probe"
+    fn decode(bytes: [u8], mut rgba: [u8], w: u32, h: u32) -> i32 = "img_decode"
+    fn encode(rgba: [u8], w: u32, h: u32, uti: [u8], quality: u32, mut out: [u8]) -> i64 = "img_encode"
+}
+
+pub struct Probed {
+    ext: str,
+    w: u32,
+    h: u32,
+    has_alpha: bool,
+    turned: bool,
+}
+
+pub fn native_probe(bytes: [u8]) -> Option<Probed> needs { Native } {
+    let w: u32 = 0
+    let h: u32 = 0
+    let has_alpha: u32 = 0
+    let orientation: u32 = 1
+    let ext: Vec<u8> = Vec.filled(16, 0)
+    if Native.probe(bytes, mut w, mut h, mut has_alpha, mut orientation, mut ext) != 0 { return .None }
+    let end = loop (i: u64 = 0) {
+        if i == ext.len() || ext[i] == 0 { break i }
+        continue(i + 1)
+    }
+    let name = (try std.text.from_utf8_slice(ext[..end])).ok()?
+    .Some(Probed { ext: name, w, h, has_alpha: has_alpha != 0, turned: orientation != 1 })
+}
+
+pub fn native_decode(bytes: [u8], w: u32, h: u32) -> Option<image.Image> needs { Native } {
+    let pixels: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
+    if Native.decode(bytes, mut pixels, w, h) != 0 { return .None }
+    .Some(image.Image { w, h, pixels })
+}
+
+pub fn native_encode(source: image.Image, uti: str, quality: u32) -> Option<Vec<u8>> needs { Native } {
+    let out: Vec<u8> = Vec.filled(source.pixels.len() + 65_536, 0)
+    let written = Native.encode(source.pixels, source.w, source.h, std.bytes.of_str(uti), quality, mut out)
+    if written < 0 { return .None }
+    out.truncate(written.to_u64())
+    .Some(out)
+}

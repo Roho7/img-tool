@@ -1,0 +1,180 @@
+namespace img
+
+@derive(Copy)
+pub enum Decoder { Blood, ImageIo }
+
+pub struct Input {
+    format: str,
+    w: u32,
+    h: u32,
+    has_alpha: bool,
+    decoder: Decoder,
+}
+
+priv fn caps() -> image.Caps {
+    image.Caps { max_pixels: image.MAX_RASTER_PIXELS }
+}
+
+priv fn unreadable(e: image.Error, path: str) -> Failure {
+    match e {
+        .Malformed => Failure {
+            code: .DecodeFailed,
+            message: "'$path' is damaged or cut short. Re-export it from its source and try again.",
+        },
+        .Unsupported => Failure {
+            code: .UnsupportedFormat,
+            message: "'$path' is not an image img can read. It reads ${format_names()}, plus what macOS ImageIO opens (jp2, psd, icns and more).",
+        },
+        .PixelLimit { w, h } => too_large(w, h, path),
+    }
+}
+
+priv fn too_large(w: u32, h: u32, path: str) -> Failure {
+    Failure {
+        code: .DecodeFailed,
+        message: "'$path' is ${w}x$h, over the ${image.MAX_RASTER_PIXELS} pixel limit. Downscale it with another tool first.",
+    }
+}
+
+priv fn input_of(seen: Probed) -> Input {
+    let format = match Format.from_extension(seen.ext) {
+        .Some(f) => f.name(),
+        .None => seen.ext.clone(),
+    }
+    Input { format, w: seen.w, h: seen.h, has_alpha: seen.has_alpha, decoder: .ImageIo }
+}
+
+pub fn inspect(bytes: [u8], path: str) -> Input needs { Native } fails { Failure } {
+    let native = native_probe(bytes)
+    let input = match try image.inspect(bytes, caps()) {
+        .Ok(header) => {
+            // Blood's decoders ignore EXIF orientation, so a turned photo goes to ImageIO, which applies it.
+            if native is .Some(seen) && seen.turned { input_of(seen) } else {
+                Input {
+                    format: Format.of_blood(header.format).name(),
+                    w: header.w,
+                    h: header.h,
+                    has_alpha: header.has_alpha,
+                    decoder: .Blood,
+                }
+            }
+        },
+        // ImageIO renders a damaged file as far as it got, so it only takes over for
+        // formats and variants Blood does not implement.
+        .Err(e) => match native {
+            .Some(seen) if e is .Unsupported => input_of(seen),
+            _ => fail unreadable(e, path),
+        },
+    }
+    if input.w.to_u64() * input.h.to_u64() > image.MAX_RASTER_PIXELS { fail too_large(input.w, input.h, path) }
+    input
+}
+
+pub fn decode(bytes: [u8], input: Input, path: str) -> image.Image needs { Native } fails { Failure } {
+    let refused: image.Error = match input.decoder {
+        .ImageIo => .Malformed,
+        .Blood => match try image.decode(bytes, caps()) {
+            .Ok(decoded) => return decoded,
+            .Err(e) => if e is .Unsupported { e } else { fail unreadable(e, path) },
+        },
+    }
+    match native_decode(bytes, input.w, input.h) {
+        .Some(decoded) => decoded,
+        .None => fail unreadable(refused, path),
+    }
+}
+
+pub fn crop(source: image.Image, r: Region) -> image.Image {
+    let row = r.w.to_u64() * 4
+    let stride = source.w.to_u64() * 4
+    let pixels: Vec<u8> = Vec.filled(row * r.h.to_u64(), 0)
+    for y in 0..r.h.to_u64() {
+        pixels.copy_from_slice(y * row, source.pixels, (r.y.to_u64() + y) * stride + r.x.to_u64() * 4, row)
+    }
+    image.Image { w: r.w, h: r.h, pixels }
+}
+
+pub fn remove_background(mut target: image.Image) needs { Native } fails { Failure } {
+    let status = Native.remove_background(mut target.pixels, target.w, target.h)
+    if status == 1 {
+        fail Failure {
+            code: .NoSubject,
+            message: "Apple Vision found no foreground subject to keep. Use an image with a clear subject, or drop --remove-bg.",
+        }
+    }
+    if status != 0 {
+        fail Failure {
+            code: .RemoveBgFailed,
+            message: "Apple Vision could not mask the ${target.w}x${target.h} image (status $status). Retry, or resize it smaller before --remove-bg.",
+        }
+    }
+}
+
+pub fn resize(source: image.Image, to: Resize) -> image.Image fails { Failure } {
+    let plan = to.plan(source.w, source.h)
+    let whole = plan.source.w == source.w && plan.source.h == source.h
+    let resized = if whole {
+        try image.resample(source, plan.w, plan.h, .Lanczos)
+    } else {
+        try image.resample(crop(source, plan.source), plan.w, plan.h, .Lanczos)
+    }
+    match resized {
+        .Ok(out) => out,
+        .Err(_) => fail Failure {
+            code: .ResizeFailed,
+            message: "cannot resize ${source.w}x${source.h} to ${plan.w}x${plan.h}: the result is over the ${image.MAX_RASTER_PIXELS} pixel limit. Ask for a smaller --width or --height.",
+        },
+    }
+}
+
+priv fn encode_refusal(format: Format, w: u32, h: u32) -> str {
+    match format {
+        .Gif => "gif holds at most 256 colors and no partial transparency, and this ${w}x$h image has more. Write png or webp instead.",
+        .Webp => "webp allows at most 16384 pixels per side and this image is ${w}x$h. Resize it smaller, or write png instead.",
+        _ => "the ${format.name()} encoder refused this ${w}x$h image. Write png instead, or resize it smaller.",
+    }
+}
+
+pub fn encode(move source: image.Image, format: Format, quality: u32, background: u32) -> Vec<u8> needs { Native } fails { Failure } {
+    let w = source.w
+    let h = source.h
+    let refusal = Failure { code: .EncodeFailed, message: encode_refusal(format, w, h) }
+    let ready = if format.row().has_alpha { source } else {
+        image.flatten_rgba(source, background) catch { _ => fail refusal }
+    }
+    let encoded = match format {
+        .Png => (try image.png_encode(ready)).ok(),
+        .Jpeg => (try image.jpeg_encode(ready, quality)).ok(),
+        .Webp => (try image.webp_encode(ready)).ok(),
+        .Gif => (try image.gif_encode(ready)).ok(),
+        .Bmp => (try image.bmp_encode(ready)).ok(),
+        .Tiff => (try image.tiff_encode(ready)).ok(),
+        .Tga => (try image.tga_encode(ready)).ok(),
+        .Qoi => (try image.qoi_encode(ready)).ok(),
+        .Ppm => (try image.ppm_encode(ready)).ok(),
+        .Heic => native_encode(ready, "public.heic", quality),
+        .Avif => native_encode(ready, "public.avif", quality),
+    }
+    match encoded {
+        .Some(bytes) => bytes,
+        .None => fail refusal,
+    }
+}
+
+pub fn transform(job: Job, move decoded: image.Image, mut laps: Laps) -> image.Image needs { Native } fails { Failure } {
+    let current = decoded
+    if job.crop is .Some(edges) {
+        current = crop(current, edges.bounds(current.w, current.h)?)
+    }
+    laps.crop = laps.lap()
+    if job.remove_bg {
+        remove_background(mut current)?
+        decontaminate_edges(mut current)
+    }
+    laps.remove_bg = laps.lap()
+    if job.resize is .Some(to) {
+        current = resize(current, to)?
+    }
+    laps.resize = laps.lap()
+    current
+}

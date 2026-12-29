@@ -1,0 +1,181 @@
+namespace img
+
+priv const SIDE: u32 = 16
+
+priv fn quadrants(move corner: [u8; 4]) -> image.Image {
+    let pixels: Vec<u8> = []
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let color: [u8; 4] = if y < SIDE / 2 {
+                if x < SIDE / 2 { [200, 30, 30, 255] } else { [30, 200, 30, 255] }
+            } else {
+                if x < SIDE / 2 { [30, 30, 200, 255] } else { corner }
+            }
+            for c in color { pixels.push(c) }
+        }
+    }
+    image.Image { w: SIDE, h: SIDE, pixels }
+}
+
+priv fn with_hole() -> image.Image {
+    quadrants([0, 0, 0, 0])
+}
+
+priv fn reread(bytes: [u8], format: Format) -> image.Image needs { Native } fails { Failure } {
+    let input = inspect(bytes, "memory")?
+    assert input.format == format.name()
+    decode(bytes, input, "memory")?
+}
+
+priv fn close_enough(a: image.Image, b: image.Image, tolerance: u8) -> bool fails { image.Error } {
+    image.diff(a, b, image.DiffOptions.within(tolerance))?.passed()
+}
+
+priv fn centers_match(a: image.Image, b: image.Image, tolerance: u8) -> bool {
+    let centers: Vec<u64> = [4 * 16 + 4, 4 * 16 + 12, 12 * 16 + 4, 12 * 16 + 12]
+    for pixel in centers {
+        for c in 0..4u64 {
+            let got = a.pixels[pixel * 4 + c]
+            let want = b.pixels[pixel * 4 + c]
+            if std.num.max(got, want) - std.num.min(got, want) > tolerance { return false }
+        }
+    }
+    true
+}
+
+test "every lossless blood format gives back the pixels it was given, transparency included" {
+    let lossless: Vec<Format> = [.Png, .Webp, .Gif, .Bmp, .Tiff, .Tga, .Qoi]
+    provide { Native } {
+        for format in lossless {
+            let back = reread(encode(with_hole(), format, 90, 0xffffff)?, format)?
+            assert back.w == SIDE && back.h == SIDE
+            assert back.pixels == with_hole().pixels
+        }
+    }
+}
+
+test "ppm has no alpha, so transparency becomes the background color" {
+    provide { Native } {
+        let back = reread(encode(with_hole(), .Ppm, 90, 0x102030)?, .Ppm)?
+        assert back.pixels == quadrants([0x10, 0x20, 0x30, 255]).pixels
+    }
+}
+
+test "jpeg keeps the picture within its loss and flattens onto the background" {
+    provide { Native } {
+        let back = reread(encode(with_hole(), .Jpeg, 95, 0xffffff)?, .Jpeg)?
+        assert back.w == SIDE && back.h == SIDE
+        assert close_enough(back, quadrants([255, 255, 255, 255]), 24)?
+    }
+}
+
+@target(os: "macos")
+test "heic and avif round-trip through ImageIO, keeping each flat area within their loss" {
+    let lossy: Vec<Format> = [.Heic, .Avif]
+    provide { Native } {
+        for format in lossy {
+            let back = reread(encode(quadrants([240, 240, 30, 255]), format, 95, 0xffffff)?, format)?
+            assert back.w == SIDE && back.h == SIDE
+            assert centers_match(back, quadrants([240, 240, 30, 255]), 12)
+        }
+    }
+}
+
+priv fn encode_said(format: Format, move source: image.Image) -> str needs { Native } {
+    try {
+        let _ = encode(move source, format, 90, 0xffffff)?
+        "accepted"
+    } catch { Failure { code, message } => "${code.name()}: $message" }
+}
+
+test "gif refuses more than 256 colors and points at png or webp" {
+    let pixels: Vec<u8> = []
+    for i in 0..400u32 {
+        pixels.push((i % 256).to_u8())
+        pixels.push((i / 256).to_u8())
+        pixels.push(7)
+        pixels.push(255)
+    }
+    provide { Native } {
+        let said = encode_said(.Gif, image.Image { w: 20, h: 20, pixels })
+        assert said.starts_with("encode_failed: gif holds at most 256 colors")
+        assert said.contains("png or webp")
+    }
+}
+
+test "bytes that are no image are an unsupported format, and a cut-off file fails to decode" {
+    provide { Native } {
+        let text = try { let _ = inspect(b"just some text, not an image", "notes.txt")?; "accepted" } catch { Failure { code, .. } => code.name() }
+        assert text == "unsupported_format"
+        let png = encode(with_hole(), .Png, 90, 0xffffff)?
+        let cut = png[..png.len() / 2]
+        let said = try { let _ = decode(cut, inspect(cut, "cut.png")?, "cut.png")?; "accepted" } catch { Failure { code, .. } => code.name() }
+        assert said == "decode_failed"
+    }
+}
+
+test "crop keeps exactly the rectangle it names" {
+    let kept = crop(with_hole(), Region { x: 8, y: 0, w: 8, h: 8 })
+    assert kept.w == 8 && kept.h == 8
+    for i in 0..64u64 {
+        assert kept.pixels[i * 4] == 30 && kept.pixels[i * 4 + 1] == 200 && kept.pixels[i * 4 + 3] == 255
+    }
+}
+
+priv fn job_for(crop: Option<Crop>, resize: Option<Resize>) -> Job {
+    Job { input: "in.png", output: "out.png", format: .Png, crop, remove_bg: false, resize, quality: 90, background: 0xffffff, timings: false }
+}
+
+priv fn transformed(crop: Option<Crop>, resize: Option<Resize>) -> image.Image needs { Native } fails { Failure } {
+    let laps = Laps.start()
+    transform(job_for(crop, resize), with_hole(), mut laps)?
+}
+
+test "crop runs before resize, so the resize sees the cropped size" {
+    let left_half = Crop { top: .Px(0), bottom: .Px(0), left: .Px(0), right: .Pct(5000) }
+    provide { Native } {
+        let out = transformed(.Some(left_half), .Some(.Height(32)))?
+        assert out.w == 16 && out.h == 32
+        assert out.pixels[0] > 150 && out.pixels[1] < 80
+        assert out.pixels[31 * 16 * 4 + 2] > 150
+    }
+}
+
+test "each fit gives its promised size" {
+    let wide = Crop { top: .Px(0), bottom: .Px(8), left: .Px(0), right: .Px(0) }
+    provide { Native } {
+        let stretch = transformed(.Some(wide), .Some(.Both { w: 10, h: 10, fit: .Stretch }))?
+        assert stretch.w == 10 && stretch.h == 10
+        let contain = transformed(.Some(wide), .Some(.Both { w: 10, h: 10, fit: .Contain }))?
+        assert contain.w == 10 && contain.h == 5
+        let cover = transformed(.Some(wide), .Some(.Both { w: 10, h: 10, fit: .Cover }))?
+        assert cover.w == 10 && cover.h == 10
+    }
+}
+
+test "cover keeps the center and drops the overflow" {
+    provide { Native } {
+        let out = transformed(.None, .Some(.Both { w: 4, h: 16, fit: .Cover }))?
+        assert out.w == 4 && out.h == 16
+        assert out.pixels[0] > 150 && out.pixels[1] < 80
+        assert out.pixels[3 * 4 + 1] > 150 && out.pixels[3 * 4] < 80
+    }
+}
+
+test "a crop past the image is refused before any pixel work" {
+    let too_much = Crop { top: .Px(10), bottom: .Px(6), left: .Px(0), right: .Px(0) }
+    provide { Native } {
+        let said = try { let _ = transformed(.Some(too_much), .None)?; "accepted" } catch { Failure { code, .. } => code.name() }
+        assert said == "crop_out_of_bounds"
+    }
+}
+
+@target(os: "macos")
+test "a flat image has no subject to keep" {
+    let flat: Vec<u8> = Vec.filled(64 * 64 * 4, 255)
+    let target = image.Image { w: 64, h: 64, pixels: flat }
+    provide { Native } {
+        let said = try { remove_background(mut target)?; "accepted" } catch { Failure { code, .. } => code.name() }
+        assert said == "no_subject"
+    }
+}

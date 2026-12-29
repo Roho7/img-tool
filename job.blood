@@ -1,0 +1,163 @@
+namespace img
+
+@derive(cli.Command)
+pub struct InfoArgs {
+    @cli.Command(positional: true, help: "Image file to describe")
+    input: str,
+}
+
+@derive(cli.Command)
+pub struct RunArgs {
+    @cli.Command(positional: true, help: "Image file to read")
+    input: str,
+    @cli.Command(short: "o", help: "File to write; its extension picks the format")
+    output: str,
+    @cli.Command(value_name: "N", help: "Remove N pixels, or N% of the height, from the top")
+    crop_top: Option<str>,
+    @cli.Command(value_name: "N", help: "Remove N pixels, or N% of the height, from the bottom")
+    crop_bottom: Option<str>,
+    @cli.Command(value_name: "N", help: "Remove N pixels, or N% of the width, from the left")
+    crop_left: Option<str>,
+    @cli.Command(value_name: "N", help: "Remove N pixels, or N% of the width, from the right")
+    crop_right: Option<str>,
+    @cli.Command(help: "Keep the subject and make everything else transparent")
+    remove_bg: bool,
+    @cli.Command(value_name: "PX", help: "Output width; alone, the height follows the aspect ratio")
+    width: Option<str>,
+    @cli.Command(value_name: "PX", help: "Output height; alone, the width follows the aspect ratio")
+    height: Option<str>,
+    @cli.Command(value_name: "FIT", help: "With both --width and --height: stretch, contain (default) or cover")
+    fit: Option<str>,
+    @cli.Command(value_name: "NAME", help: "Output format, overriding the -o extension")
+    format: Option<str>,
+    @cli.Command(value_name: "1-100", help: "Quality for jpeg, heic and avif (default 90)")
+    quality: Option<str>,
+    @cli.Command(value_name: "RRGGBB", help: "Color behind transparency when the format has no alpha (default ffffff)")
+    background: Option<str>,
+    @cli.Command(help: "Add per-stage milliseconds to the JSON")
+    timings: bool,
+}
+
+/// Crop, cut out the subject, resize and convert an image. Prints one JSON object.
+@derive(cli.Command)
+pub enum Cli {
+    /// Print an image's format and size as JSON.
+    Info(InfoArgs),
+    @cli.Command(root: true)
+    Run(RunArgs),
+}
+
+pub struct Job {
+    input: str,
+    output: str,
+    format: Format,
+    crop: Option<Crop>,
+    remove_bg: bool,
+    resize: Option<Resize>,
+    quality: u32,
+    background: u32,
+    timings: bool,
+}
+
+priv fn edge(flag: str, given: Option<str>) -> Edge fails { Failure } {
+    match given {
+        .None => .Px(0),
+        .Some(text) => match Edge.parse(text) {
+            .Some(e) => e,
+            .None => fail usage("$flag got '$text'. Give whole pixels like 120, or a percent of that side up to 100% like 10%."),
+        },
+    }
+}
+
+priv fn crop_of(args: RunArgs) -> Option<Crop> fails { Failure } {
+    if args.crop_top.is_none() && args.crop_bottom.is_none() && args.crop_left.is_none() && args.crop_right.is_none() {
+        return .None
+    }
+    .Some(Crop {
+        top: edge("--crop-top", args.crop_top)?,
+        bottom: edge("--crop-bottom", args.crop_bottom)?,
+        left: edge("--crop-left", args.crop_left)?,
+        right: edge("--crop-right", args.crop_right)?,
+    })
+}
+
+priv fn whole_number(flag: str, text: str, lowest: u32, highest: u32) -> u32 fails { Failure } {
+    let digits_only = !text.is_empty() && text.find_byte_from(0) { b => !std.text.is_ascii_digit(b) }.is_none()
+    match (try std.num.parse_u32(text)).ok() {
+        .Some(n) if digits_only && n >= lowest && n <= highest => n,
+        _ => fail usage("$flag got '$text'. Give a whole number from $lowest to $highest."),
+    }
+}
+
+priv fn side(flag: str, given: Option<str>) -> Option<u32> fails { Failure } {
+    match given {
+        .None => .None,
+        .Some(text) => .Some(whole_number(flag, text, 1, 65_535)?),
+    }
+}
+
+priv fn fit_of(given: Option<str>) -> Fit fails { Failure } {
+    let .Some(text) = given.clone() else { return .Contain }
+    if text == "stretch" { return .Stretch }
+    if text == "contain" { return .Contain }
+    if text == "cover" { return .Cover }
+    fail usage("--fit got '$text'. Use stretch, contain or cover.")
+}
+
+priv fn resize_of(args: RunArgs) -> Option<Resize> fails { Failure } {
+    let fit = fit_of(args.fit)?
+    let w = side("--width", args.width)?
+    let h = side("--height", args.height)?
+    if w is .Some(to_w) && h is .Some(to_h) { return .Some(.Both { w: to_w, h: to_h, fit }) }
+    if w is .Some(to_w) { return .Some(.Width(to_w)) }
+    if h is .Some(to_h) { return .Some(.Height(to_h)) }
+    if args.fit.is_some() { fail usage("--fit has nothing to fit. Add --width and --height.") }
+    .None
+}
+
+priv fn format_of(args: RunArgs) -> Format fails { Failure } {
+    match args.format {
+        .Some(name) => match Format.from_extension(name) {
+            .Some(f) => f,
+            .None => fail usage("--format got '$name'. Use one of: ${format_names()}."),
+        },
+        .None => match Format.of_path(args.output) {
+            .Some(f) => f,
+            .None => fail usage("cannot tell the format from -o '${args.output}'. End it with an extension of one of ${format_names()}, or pass --format."),
+        },
+    }
+}
+
+priv fn background_of(given: Option<str>) -> u32 fails { Failure } {
+    let .Some(text) = given.clone() else { return 0xffffff }
+    let six_hex = text.len() == 6 && text.find_byte_from(0) { b => !std.text.is_ascii_hexdigit(b) }.is_none()
+    match (try std.num.parse_u64_radix(text, 16)).ok() {
+        .Some(rgb) if six_hex => rgb.to_u32(),
+        _ => fail usage("--background got '$text'. Give six hex digits like ffffff or 1a2b3c, without '#'."),
+    }
+}
+
+pub fn Job.parse(args: RunArgs) -> Job fails { Failure } {
+    Job {
+        input: args.input.clone(),
+        output: args.output.clone(),
+        format: format_of(args)?,
+        crop: crop_of(args)?,
+        remove_bg: args.remove_bg,
+        resize: resize_of(args)?,
+        quality: match args.quality {
+            .Some(text) => whole_number("--quality", text, 1, 100)?,
+            .None => 90,
+        },
+        background: background_of(args.background)?,
+        timings: args.timings,
+    }
+}
+
+pub fn Job.ops(j: Job) -> Vec<str> {
+    let ops: Vec<str> = []
+    if j.crop.is_some() { ops.push("crop") }
+    if j.remove_bg { ops.push("remove_bg") }
+    if j.resize.is_some() { ops.push("resize") }
+    ops
+}

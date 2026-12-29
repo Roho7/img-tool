@@ -1,0 +1,65 @@
+namespace img
+
+@derive(Copy, Eq, Show)
+pub enum Format { Png, Jpeg, Webp, Gif, Bmp, Tiff, Tga, Qoi, Ppm, Heic, Avif }
+
+pub const FORMATS: [Format; 11] = [.Png, .Jpeg, .Webp, .Gif, .Bmp, .Tiff, .Tga, .Qoi, .Ppm, .Heic, .Avif]
+
+pub struct FormatRow {
+    name: str,
+    extensions: Vec<str>,
+    has_alpha: bool,
+}
+
+pub fn Format.row(f: Format) -> FormatRow {
+    match f {
+        .Png => FormatRow { name: "png", extensions: ["png"], has_alpha: true },
+        .Jpeg => FormatRow { name: "jpeg", extensions: ["jpg", "jpeg", "jpe"], has_alpha: false },
+        .Webp => FormatRow { name: "webp", extensions: ["webp"], has_alpha: true },
+        .Gif => FormatRow { name: "gif", extensions: ["gif"], has_alpha: true },
+        .Bmp => FormatRow { name: "bmp", extensions: ["bmp"], has_alpha: true },
+        .Tiff => FormatRow { name: "tiff", extensions: ["tif", "tiff"], has_alpha: true },
+        .Tga => FormatRow { name: "tga", extensions: ["tga"], has_alpha: true },
+        .Qoi => FormatRow { name: "qoi", extensions: ["qoi"], has_alpha: true },
+        .Ppm => FormatRow { name: "ppm", extensions: ["ppm"], has_alpha: false },
+        .Heic => FormatRow { name: "heic", extensions: ["heic", "heif"], has_alpha: true },
+        .Avif => FormatRow { name: "avif", extensions: ["avif"], has_alpha: true },
+    }
+}
+
+pub fn Format.name(f: Format) -> str {
+    f.row().name
+}
+
+pub fn Format.from_extension(text: str) -> Option<Format> {
+    let wanted = std.text.ascii_lower_str(text)
+    for f in FORMATS {
+        if f.row().extensions.contains(wanted) { return .Some(f) }
+    }
+    .None
+}
+
+pub fn Format.of_path(path: str) -> Option<Format> {
+    let dot = std.text.rfind(path, ".") catch { NotFound => return .None }
+    Format.from_extension(path[dot + 1..])
+}
+
+pub fn Format.of_blood(f: image.Format) -> Format {
+    match f {
+        .Png => .Png,
+        .Jpeg => .Jpeg,
+        .Gif => .Gif,
+        .Webp => .Webp,
+        .Bmp => .Bmp,
+        .Qoi => .Qoi,
+        .Ppm => .Ppm,
+        .Tga => .Tga,
+        .Tiff => .Tiff,
+    }
+}
+
+pub fn format_names() -> str {
+    let names: Vec<str> = []
+    for f in FORMATS { names.push(f.name()) }
+    std.text.join(names, ", ")
+}
