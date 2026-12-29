@@ -1,0 +1,98 @@
+namespace img
+
+priv fn px(top: u32, bottom: u32, left: u32, right: u32) -> Crop {
+    Crop { top: .Px(top), bottom: .Px(bottom), left: .Px(left), right: .Px(right) }
+}
+
+priv fn refusal(c: Crop, w: u32, h: u32) -> str {
+    try {
+        let _ = c.bounds(w, h)?
+        "accepted"
+    } catch { Failure { code, .. } => code.name() }
+}
+
+test "an edge reads pixels and percents" {
+    assert Edge.parse("120") == .Some(.Px(120))
+    assert Edge.parse("0") == .Some(.Px(0))
+    assert Edge.parse("10%") == .Some(.Pct(1000))
+    assert Edge.parse("12.5%") == .Some(.Pct(1250))
+    assert Edge.parse("0.25%") == .Some(.Pct(25))
+    assert Edge.parse("100%") == .Some(.Pct(10000))
+}
+
+test "an edge refuses what is not a pixel count or a percent up to 100" {
+    assert Edge.parse("") == .None
+    assert Edge.parse("-5") == .None
+    assert Edge.parse("12px") == .None
+    assert Edge.parse("1.5") == .None
+    assert Edge.parse("%") == .None
+    assert Edge.parse("101%") == .None
+    assert Edge.parse("100.01%") == .None
+    assert Edge.parse("1.234%") == .None
+}
+
+test "a pixel crop removes that many pixels from each edge" {
+    assert px(10, 20, 30, 40).bounds(1000, 500)? == Region { x: 30, y: 10, w: 930, h: 470 }
+}
+
+test "a percent crop is a share of its own dimension, rounded to the nearest pixel" {
+    let c = Crop { top: .Pct(1000), bottom: .Pct(2500), left: .Pct(5000), right: .Px(0) }
+    assert c.bounds(1000, 400)? == Region { x: 500, y: 40, w: 500, h: 260 }
+    let third = Crop { top: .Px(0), bottom: .Px(0), left: .Pct(3333), right: .Px(0) }
+    assert third.bounds(10, 10)? == Region { x: 3, y: 0, w: 7, h: 10 }
+}
+
+test "pixels and percents mix across edges" {
+    let c = Crop { top: .Px(100), bottom: .Pct(1000), left: .Pct(500), right: .Px(50) }
+    assert c.bounds(4896, 3672)? == Region { x: 245, y: 100, w: 4601, h: 3205 }
+}
+
+test "a crop that leaves one pixel is allowed and one that leaves none is refused" {
+    assert px(0, 0, 4, 5).bounds(10, 10)? == Region { x: 4, y: 0, w: 1, h: 10 }
+    assert refusal(px(0, 0, 5, 5), 10, 10) == "crop_out_of_bounds"
+    assert refusal(px(6, 6, 0, 0), 10, 10) == "crop_out_of_bounds"
+    assert refusal(px(0, 0, 4_000_000_000, 4_000_000_000), 10, 10) == "crop_out_of_bounds"
+    let all = Crop { top: .Pct(5000), bottom: .Pct(5000), left: .Px(0), right: .Px(0) }
+    assert refusal(all, 10, 10) == "crop_out_of_bounds"
+}
+
+priv fn size(r: Resize, w: u32, h: u32) -> (u32, u32) {
+    let plan = r.plan(w, h)
+    (plan.w, plan.h)
+}
+
+test "one dimension keeps the aspect ratio" {
+    assert size(.Width(800), 4896, 3672) == (800, 600)
+    assert size(.Height(300), 4896, 3672) == (400, 300)
+    assert size(.Width(1), 1000, 10) == (1, 1)
+    assert size(.Width(2000), 1000, 500) == (2000, 1000)
+}
+
+test "stretch gives exactly the box" {
+    assert size(.Both { w: 512, h: 100, fit: .Stretch }, 4896, 3672) == (512, 100)
+}
+
+test "contain fits inside the box and matches it on the tighter axis" {
+    assert size(.Both { w: 512, h: 512, fit: .Contain }, 4896, 3672) == (512, 384)
+    assert size(.Both { w: 512, h: 512, fit: .Contain }, 3672, 4896) == (384, 512)
+    assert size(.Both { w: 800, h: 600, fit: .Contain }, 4896, 3672) == (800, 600)
+    assert size(.Both { w: 100, h: 100, fit: .Contain }, 10, 5) == (100, 50)
+}
+
+test "contain and stretch read the whole source" {
+    let whole = Region { x: 0, y: 0, w: 4896, h: 3672 }
+    assert Resize.Both { w: 512, h: 512, fit: .Contain }.plan(4896, 3672).source == whole
+    assert Resize.Both { w: 512, h: 512, fit: .Stretch }.plan(4896, 3672).source == whole
+    assert Resize.Width(800).plan(4896, 3672).source == whole
+}
+
+test "cover fills the box from a centered region of the box's aspect" {
+    let wide = Resize.Both { w: 512, h: 512, fit: .Cover }.plan(4896, 3672)
+    assert (wide.w, wide.h) == (512, 512)
+    assert wide.source == Region { x: 612, y: 0, w: 3672, h: 3672 }
+    let tall = Resize.Both { w: 400, h: 100, fit: .Cover }.plan(1000, 1000)
+    assert (tall.w, tall.h) == (400, 100)
+    assert tall.source == Region { x: 0, y: 375, w: 1000, h: 250 }
+    let same = Resize.Both { w: 800, h: 600, fit: .Cover }.plan(4896, 3672)
+    assert same.source == Region { x: 0, y: 0, w: 4896, h: 3672 }
+}

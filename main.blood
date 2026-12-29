@@ -1,21 +1,96 @@
 namespace img
 
-priv extern service Vision {
-    fn subject_mask(rgba: [u8], w: u32, h: u32, mut alpha: [u8]) -> i32 = "img_subject_mask"
+priv fn read(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
+    std.sys.Fs.read(path) catch {
+        e => fail Failure {
+            code: .ReadFailed,
+            message: "cannot read '$path' ($e). Check that the path exists and is a file.",
+        },
+    }
+}
+
+priv fn write(path: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails { Failure } {
+    try {
+        if (try std.path.parent(path)).ok() is .Some(dir) && !dir.is_empty() { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.Fs.write(path, bytes)?
+    } catch {
+        e => fail Failure {
+            code: .WriteFailed,
+            message: "cannot write '$path' ($e). Check that its directory is writable.",
+        },
+    }
+}
+
+pub fn info(path: str) -> InfoReport needs { std.sys.Fs, Native } fails { Failure } {
+    let bytes = read(path)?
+    let input = inspect(bytes, path)?
+    InfoReport {
+        ok: true,
+        path: path.clone(),
+        format: input.format,
+        width: input.w,
+        height: input.h,
+        has_alpha: input.has_alpha,
+        bytes: bytes.len(),
+    }
+}
+
+pub fn run(job: Job) -> RunReport needs { std.sys.Fs, Native } fails { Failure } {
+    let laps = Laps.start()
+    let bytes = read(job.input)?
+    laps.read = laps.lap()
+    let decoded = decode(bytes, inspect(bytes, job.input)?, job.input)?
+    laps.decode = laps.lap()
+    let result = transform(job, move decoded, mut laps)?
+    let width = result.w
+    let height = result.h
+    let encoded = encode(move result, job.format, job.quality, job.background)?
+    laps.encode = laps.lap()
+    write(job.output, move encoded)?
+    laps.write = laps.lap()
+    RunReport {
+        ok: true,
+        input: job.input.clone(),
+        output: job.output.clone(),
+        format: job.format.name(),
+        width,
+        height,
+        ops: job.ops(),
+        ms: laps.total(),
+        timings: if job.timings { .Some(laps.timings()) } else { .None },
+    }
+}
+
+priv fn execute(command: Cli) -> str needs { std.sys.Fs, Native } fails { Failure } {
+    match command {
+        .Info(args) => std.json.encode(info(args.input)?),
+        .Run(args) => std.json.encode(run(Job.parse(args)?)?),
+    }
+}
+
+priv fn print(text: str) -> bool needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(text)?
+        std.sys.Stdio.write_out("\n")?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn refuse(f: Failure) -> u8 needs { std.sys.Stdio } {
+    let _ = print(std.json.encode(f.report()))
+    f.code.exit_status()
 }
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
-    let a = std.os.args()
-    let bytes = std.sys.Fs.read(a[0]) catch { _ => return 2 }
-    let img = image.decode(bytes, image.Caps.default()) catch { _ => return 3 }
-    let n = img.w.to_u64() * img.h.to_u64()
-    let alpha: Vec<u8> = Vec.filled(n, 0)
-    let rc = provide { Vision } { Vision.subject_mask(img.pixels, img.w, img.h, mut alpha) }
-    if rc != 0 { return 4 }
-    for i in 0..n {
-        img.pixels[i * 4 + 3] = alpha[i]
+    let spec = cli.with_error_style(cli.describe<Cli>("img"), .Compact { prefix: "" })
+    let command = try { cli.parse_spec<Cli>(move spec, std.os.args())? } catch {
+        cli.Usage { message, code, .. } => {
+            if code == 0 { return if print(message.trim()) { 0 } else { 1 } }
+            return refuse(usage("${message.trim()}. Run `img --help` for every flag."))
+        },
     }
-    let out = image.png_encode(img) catch { _ => return 5 }
-    std.sys.Fs.write(a[1], out) catch { _ => return 6 }
-    0
+    let done = try { provide { Native } { execute(command)? } } catch {
+        Failure { code, message } => return refuse(Failure { code, message }),
+    }
+    if print(done) { 0 } else { 1 }
 }

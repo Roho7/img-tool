@@ -1,0 +1,97 @@
+namespace img
+
+@derive(std.Json)
+pub struct InfoReport {
+    ok: bool,
+    path: str,
+    format: str,
+    width: u32,
+    height: u32,
+    has_alpha: bool,
+    bytes: u64,
+}
+
+@derive(std.Json, Copy)
+pub struct Timings {
+    read: u64,
+    decode: u64,
+    crop: u64,
+    remove_bg: u64,
+    resize: u64,
+    encode: u64,
+    write: u64,
+}
+
+@derive(std.Json)
+pub struct RunReport {
+    ok: bool,
+    input: str,
+    output: str,
+    format: str,
+    width: u32,
+    height: u32,
+    ops: Vec<str>,
+    ms: u64,
+    @std.Json(omit_empty)
+    timings: Option<Timings>,
+}
+
+@derive(std.Json)
+pub struct ErrorBody {
+    code: str,
+    message: str,
+}
+
+@derive(std.Json)
+pub struct ErrorReport {
+    ok: bool,
+    error: ErrorBody,
+}
+
+pub fn Failure.report(f: Failure) -> ErrorReport {
+    ErrorReport { ok: false, error: ErrorBody { code: f.code.name(), message: f.message.clone() } }
+}
+
+pub struct Laps {
+    started: u64,
+    mark: u64,
+    read: u64 = 0,
+    decode: u64 = 0,
+    crop: u64 = 0,
+    remove_bg: u64 = 0,
+    resize: u64 = 0,
+    encode: u64 = 0,
+    write: u64 = 0,
+}
+
+priv fn millis(ns: u64) -> u64 {
+    (ns + 500_000) / 1_000_000
+}
+
+pub fn Laps.start() -> Laps {
+    let now = std.perf.now_ns()
+    Laps { started: now, mark: now }
+}
+
+pub fn Laps.lap(mut l: Laps) -> u64 {
+    let now = std.perf.now_ns()
+    let spent = millis(now - l.mark)
+    l.mark = now
+    spent
+}
+
+pub fn Laps.total(l: Laps) -> u64 {
+    millis(std.perf.now_ns() - l.started)
+}
+
+pub fn Laps.timings(l: Laps) -> Timings {
+    Timings {
+        read: l.read,
+        decode: l.decode,
+        crop: l.crop,
+        remove_bg: l.remove_bg,
+        resize: l.resize,
+        encode: l.encode,
+        write: l.write,
+    }
+}
