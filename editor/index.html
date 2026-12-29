@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>img edit</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/editor/editor.css">
+<script type="module" src="/editor/main.js"></script>
+</head>
+<body>
+<header id="topbar">
+  <div class="bar-group">
+    <span id="doc-name"></span>
+    <span id="save-status" data-state="saved" role="status"><i></i><span>Saved</span></span>
+  </div>
+  <div class="bar-group">
+    <button id="btn-undo" class="icon-btn" title="Undo (⌘Z)" aria-label="Undo" disabled></button>
+    <button id="btn-redo" class="icon-btn" title="Redo (⇧⌘Z)" aria-label="Redo" disabled></button>
+    <span class="bar-sep"></span>
+    <button id="btn-zoom" title="Zoom to fit (⌘0)" aria-label="Zoom to fit">100%</button>
+    <button id="btn-export" class="primary" title="Export PNG (⌘E)"><span class="icon"></span>Export</button>
+  </div>
+</header>
+<aside id="layers" aria-label="Layers">
+  <h2>Layers</h2>
+  <div id="layer-list" role="listbox" aria-label="Layers"></div>
+</aside>
+<main id="viewport">
+  <div id="stage"></div>
+  <div id="overlay"></div>
+</main>
+<aside id="inspector" aria-label="Inspector"></aside>
+<div id="toasts" aria-live="polite"></div>
+</body>
+</html>
