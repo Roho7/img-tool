@@ -1,0 +1,21 @@
+namespace img
+
+priv extern service Vision {
+    fn subject_mask(rgba: [u8], w: u32, h: u32, mut alpha: [u8]) -> i32 = "img_subject_mask"
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let a = std.os.args()
+    let bytes = std.sys.Fs.read(a[0]) catch { _ => return 2 }
+    let img = image.decode(bytes, image.Caps.default()) catch { _ => return 3 }
+    let n = img.w.to_u64() * img.h.to_u64()
+    let alpha: Vec<u8> = Vec.filled(n, 0)
+    let rc = provide { Vision } { Vision.subject_mask(img.pixels, img.w, img.h, mut alpha) }
+    if rc != 0 { return 4 }
+    for i in 0..n {
+        img.pixels[i * 4 + 3] = alpha[i]
+    }
+    let out = image.png_encode(img) catch { _ => return 5 }
+    std.sys.Fs.write(a[1], out) catch { _ => return 6 }
+    0
+}

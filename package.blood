@@ -1,0 +1,14 @@
+Package {
+    name: "img"
+    entry: "img.main"
+    caps: [.Fs, .Stdio, .Env, .Clock]
+    deps: [Dep { name: "image", source: .Blood }]
+    ffi: .Some { value: Ffi {
+        symbols: ["img_subject_mask"]
+        macos: Link {
+            c_sources: ["mac/vision.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["Foundation", "Vision", "CoreGraphics", "CoreVideo"]
+        }
+    } }
+}

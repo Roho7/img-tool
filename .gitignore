@@ -1,5 +1,4 @@
-/img
-/spike
+/out/
+/build/
 *.o
 .DS_Store
-/out/
