@@ -48,6 +48,16 @@ pub struct RenderArgs {
     scale: Option<str>,
 }
 
+@derive(cli.Command)
+pub struct EditArgs {
+    @cli.Command(positional: true, help: "Doc directory, or its index.html")
+    doc: str,
+    @cli.Command(value_name: "N", help: "Port on 127.0.0.1; 0 (default) picks a free one")
+    port: Option<str>,
+    @cli.Command(help: "Do not open the editor window in Google Chrome")
+    no_open: bool,
+}
+
 /// Crop, cut out the subject, resize and convert an image. Prints one JSON object.
 @derive(cli.Command)
 pub enum Cli {
@@ -55,6 +65,8 @@ pub enum Cli {
     Info(InfoArgs),
     /// Render an HTML doc's #canvas to an image with headless Chrome.
     Render(RenderArgs),
+    /// Serve the layer editor for an HTML doc until its window closes.
+    Edit(EditArgs),
     @cli.Command(root: true)
     Run(RunArgs),
 }

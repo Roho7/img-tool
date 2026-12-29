@@ -14,9 +14,9 @@ pub struct RenderJob {
     scale: u32,
 }
 
-pub fn scale_of(given: Option<str>) -> u32 fails { Failure } {
+pub fn scale_of(label: str, given: Option<str>) -> u32 fails { Failure } {
     match given {
-        .Some(text) => whole_number("--scale", text, 1, MAX_SCALE)?,
+        .Some(text) => whole_number(label, text, 1, MAX_SCALE)?,
         .None => DEFAULT_SCALE,
     }
 }
@@ -26,7 +26,7 @@ pub fn RenderJob.parse(args: RenderArgs) -> RenderJob needs { std.sys.Fs } fails
         .Some(f) => f,
         .None => fail usage("cannot tell the format from -o '${args.output}'. End it with an extension of one of ${format_names()}."),
     }
-    let scale = scale_of(args.scale)?
+    let scale = scale_of("--scale", args.scale)?
     RenderJob { doc: Doc.locate(args.doc)?, output: args.output.clone(), format, scale }
 }
 

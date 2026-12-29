@@ -54,6 +54,17 @@ pub fn Doc.locate(given: str) -> Doc needs { std.sys.Fs } fails { Failure } {
     Doc.at(found)
 }
 
+pub fn version_of(seen: std.sys.Stat) -> str {
+    "${seen.modified.ns}-${seen.len}"
+}
+
+pub fn Doc.version(d: Doc) -> str needs { std.sys.Fs } fails { Failure } {
+    let seen = std.sys.Fs.stat(d.index) catch {
+        e => fail Failure { code: .ReadFailed, message: "cannot stat '${d.index}' ($e). The doc's $INDEX is gone." },
+    }
+    version_of(seen)
+}
+
 priv fn pixels(value: str) -> Option<u32> {
     let number = (try std.text.strip_suffix(std.text.trim(value), "px")).ok()?
     let size = (try std.num.parse_f64(std.text.trim(number))).ok()?

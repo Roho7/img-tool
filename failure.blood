@@ -13,6 +13,7 @@ pub enum Code {
     EncodeFailed,
     WriteFailed,
     RenderFailed,
+    ServeFailed,
 }
 
 pub fn Code.name(c: Code) -> str {
@@ -28,6 +29,7 @@ pub fn Code.name(c: Code) -> str {
         .EncodeFailed => "encode_failed",
         .WriteFailed => "write_failed",
         .RenderFailed => "render_failed",
+        .ServeFailed => "serve_failed",
     }
 }
 

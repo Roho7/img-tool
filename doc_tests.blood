@@ -53,3 +53,15 @@ test "locate accepts the folder or its index.html and refuses anything else" {
         assert (try Doc.locate("/ads/missing.ad")).err().map { move f => f.code } == .Some(Code.ReadFailed)
     }
 }
+
+test "version changes when the doc is written" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/ads/a.ad")?
+        std.sys.write_text("/ads/a.ad/index.html", "one")?
+        let doc = Doc.at("/ads/a.ad")
+        let before = doc.version()?
+        assert doc.version()? == before
+        std.sys.Fs.write_atomic(doc.index, std.bytes.of_str("one and more"))?
+        assert doc.version()? != before
+    }
+}
