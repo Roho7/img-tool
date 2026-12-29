@@ -1,0 +1,22 @@
+namespace img
+
+test "a soft edge takes the subject's color and keeps its alpha" {
+    let row: Vec<u8> = [
+        228, 228, 228, 0,
+        228, 228, 228, 34,
+        150, 150, 150, 181,
+        60, 60, 62, 255,
+        60, 60, 62, 255,
+    ]
+    let img = image.Image { w: 5, h: 1, pixels: row }
+    decontaminate_edges(mut img)
+    assert img.pixels.slice(4, 8) == [60, 60, 62, 34]
+    assert img.pixels.slice(8, 12) == [60, 60, 62, 181]
+    assert img.pixels.slice(0, 4) == [228, 228, 228, 0]
+}
+
+test "an image with no solid pixels is left alone" {
+    let img = image.Image { w: 2, h: 1, pixels: [10, 20, 30, 40, 50, 60, 70, 80] }
+    decontaminate_edges(mut img)
+    assert img.pixels == [10, 20, 30, 40, 50, 60, 70, 80]
+}

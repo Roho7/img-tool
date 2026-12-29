@@ -1,0 +1,65 @@
+namespace img
+
+priv const SOLID: u8 = 250
+priv const BAND_PASSES: u64 = 8
+
+/// Recolors semi-transparent edge pixels from the solid subject next to them, keeping alpha,
+/// so the old background's color does not show as a halo on a new background.
+pub fn decontaminate_edges(mut target: image.Image) {
+    let w = target.w.to_u64()
+    let h = target.h.to_u64()
+    let solid: Vec<bool> = Vec.filled(w * h, false)
+    let pending: Vec<u64> = []
+    for i in 0..w * h {
+        let a = target.pixels[i * 4 + 3]
+        if a >= SOLID {
+            solid[i] = true
+        } else if a > 0 {
+            pending.push(i)
+        }
+    }
+    for _pass in 0..BAND_PASSES {
+        if pending.is_empty() { return }
+        let filled: Vec<u64> = []
+        let colors: Vec<u32> = []
+        let waiting: Vec<u64> = []
+        for i in pending {
+            let x = i % w
+            let y = i / w
+            let r: u32 = 0
+            let g: u32 = 0
+            let b: u32 = 0
+            let n: u32 = 0
+            for dy in 0..3 {
+                for dx in 0..3 {
+                    let nx = x + dx
+                    let ny = y + dy
+                    if nx >= 1 && ny >= 1 && nx <= w && ny <= h {
+                        let j = (ny - 1) * w + nx - 1
+                        if solid[j] {
+                            r += target.pixels[j * 4].to_u32()
+                            g += target.pixels[j * 4 + 1].to_u32()
+                            b += target.pixels[j * 4 + 2].to_u32()
+                            n += 1
+                        }
+                    }
+                }
+            }
+            if n == 0 {
+                waiting.push(i)
+            } else {
+                filled.push(i)
+                colors.push(((r / n) << 16) | ((g / n) << 8) | (b / n))
+            }
+        }
+        for k in 0..filled.len() {
+            let i = filled[k]
+            let c = colors[k]
+            target.pixels[i * 4] = ((c >> 16) & 0xff).to_u8()
+            target.pixels[i * 4 + 1] = ((c >> 8) & 0xff).to_u8()
+            target.pixels[i * 4 + 2] = (c & 0xff).to_u8()
+            solid[i] = true
+        }
+        pending = waiting
+    }
+}

@@ -167,7 +167,10 @@ pub fn transform(job: Job, move decoded: image.Image, mut laps: Laps) -> image.I
         current = crop(current, edges.bounds(current.w, current.h)?)
     }
     laps.crop = laps.lap()
-    if job.remove_bg { remove_background(mut current)? }
+    if job.remove_bg {
+        remove_background(mut current)?
+        decontaminate_edges(mut current)
+    }
     laps.remove_bg = laps.lap()
     if job.resize is .Some(to) {
         current = resize(current, to)?

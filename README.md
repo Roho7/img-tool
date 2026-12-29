@@ -40,7 +40,7 @@ Both print exactly one JSON object and a newline on stdout. Nothing else is prin
 |---|---|---|
 | `-o`, `--output` | path | Required. The extension picks the format unless `--format` is given. |
 | `--crop-top`, `--crop-bottom`, `--crop-left`, `--crop-right` | `120` or `10%` | Remove that many pixels from that edge. A percent is of that edge's own dimension (height for top and bottom, width for left and right), up to `100%`, with at most two decimals. The crop must leave at least 1 px in each dimension. |
-| `--remove-bg` | none | Keep the foreground subject and make everything else transparent. |
+| `--remove-bg` | none | Keep the foreground subject and make everything else transparent. Soft edge pixels take the subject's color, so no halo of the old background shows. |
 | `--width`, `--height` | `1` to `65535` | Output size in pixels. With only one, the other follows the aspect ratio. |
 | `--fit` | `stretch`, `contain`, `cover` | Only with both `--width` and `--height`. `contain` (default) fits inside the box with the aspect ratio kept, so one side can come out smaller than asked. `cover` fills the box exactly and crops the overflow evenly from both sides. `stretch` gives exactly the box and distorts. All three can upscale. |
 | `--format` | a name or extension from the table below | Output format, overriding the `-o` extension. |
