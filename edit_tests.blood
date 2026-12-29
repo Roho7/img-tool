@@ -1,0 +1,164 @@
+namespace img
+
+priv const HOME_DOC: str = "/ads/a.ad"
+
+priv fn seed_doc() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/ads/a.ad/assets")?
+    std.sys.Fs.make_dir_all("/editor/js")?
+    std.sys.write_text("/ads/a.ad/index.html", "<main id=canvas>one</main>")?
+    std.sys.write_text("/ads/a.ad/assets/Anton.ttf", "font")?
+    std.sys.write_text("/ads/secret.txt", "outside the doc")?
+    std.sys.write_text("/editor/index.html", "<title>editor</title>")?
+    std.sys.write_text("/editor/js/app.mjs", "export {}")?
+}
+
+priv fn text_of(r: http.Response) -> str {
+    match r.body {
+        .Text(text) => text.clone(),
+        .Bytes(bytes) => (try std.text.from_utf8_slice(bytes)).ok() ?? "",
+        _ => "",
+    }
+}
+
+priv fn served(method: http.Method, target: str, body: str) -> http.Response needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, Native } {
+    let beat = std.sync.Atomic.new<u64>(0)
+    served_with(method, target, body, beat)
+}
+
+priv fn served_with(method: http.Method, target: str, body: str, beat: std.sync.Atomic<u64>) -> http.Response needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, Native } {
+    let doc = Doc.at(HOME_DOC)
+    provide { EditApp(doc, "/editor", beat) } {
+        http.call(method, target, "", body)
+    }
+}
+
+test "every row of the route table is reachable by its method and path" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty, std.sys.Clock.Fixed, Native } {
+        seed_doc()?
+        assert text_of(served(.Get, "/", "")) == "<title>editor</title>"
+        assert text_of(served(.Get, "/editor/js/app.mjs", "")) == "export {}"
+        assert text_of(served(.Get, "/doc/index.html", "")) == "<main id=canvas>one</main>"
+        assert text_of(served(.Get, "/doc/assets/Anton.ttf", "")) == "font"
+        assert text_of(served(.Get, "/api/doc", "")) == "<main id=canvas>one</main>"
+        assert text_of(served(.Get, "/api/version", "")).starts_with("{\"version\":\"")
+        assert served(.Put, "/api/doc", "<main id=canvas>two</main>").status == 200
+    }
+}
+
+test "unknown paths answer 404 and wrong methods 405, as img's error JSON" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty, std.sys.Clock.Fixed, Native } {
+        seed_doc()?
+        let lost = served(.Get, "/nope", "")
+        assert lost.status == 404
+        assert text_of(lost).starts_with("{\"ok\":false,\"error\":{\"code\":\"usage\"")
+        assert served(.Post, "/api/doc", "x").status == 405
+        assert served(.Get, "/api/export", "").status == 405
+        let missing = served(.Get, "/doc/assets/none.png", "")
+        assert missing.status == 404
+        assert text_of(missing).starts_with("{\"ok\":false,\"error\":{\"code\":\"read_failed\"")
+    }
+}
+
+test "responses carry their media type and no-store" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty, std.sys.Clock.Fixed, Native } {
+        seed_doc()?
+        let font = served(.Get, "/doc/assets/Anton.ttf", "")
+        assert font.header("Content-Type") == .Some("font/ttf")
+        assert font.header("Cache-Control") == .Some("no-store")
+        assert served(.Get, "/editor/js/app.mjs", "").header("Content-Type") == .Some("text/javascript; charset=utf-8")
+        assert served(.Get, "/api/doc", "").header("Content-Type") == .Some("text/html; charset=utf-8")
+        assert served(.Get, "/api/version", "").header("Cache-Control") == .Some("no-store")
+    }
+}
+
+test "media types cover what a doc and the editor hold" {
+    assert content_type("index.html") == "text/html; charset=utf-8"
+    assert content_type("a/app.js") == "text/javascript; charset=utf-8"
+    assert content_type("a/app.mjs") == "text/javascript; charset=utf-8"
+    assert content_type("site.css") == "text/css; charset=utf-8"
+    assert content_type("art.SVG") == "image/svg+xml"
+    assert content_type("p.png") == "image/png"
+    assert content_type("p.jpg") == "image/jpeg"
+    assert content_type("p.webp") == "image/webp"
+    assert content_type("f.ttf") == "font/ttf"
+    assert content_type("f.otf") == "font/otf"
+    assert content_type("f.woff2") == "font/woff2"
+    assert content_type("d.json") == "application/json"
+    assert content_type("README") == "application/octet-stream"
+}
+
+test "paths that leave the served directory are refused" {
+    assert RelPath.parse("assets/Anton.ttf").map { move p => p.under("/ads/a.ad") } == .Some("/ads/a.ad/assets/Anton.ttf")
+    assert RelPath.parse("my%20logo.png").map { move p => p.under("/d") } == .Some("/d/my logo.png")
+    let escapes: Vec<str> = ["..", "../secret.txt", "assets/../../secret.txt", "%2e%2e/secret.txt", "assets/%2E%2E/x", "a%2f..%2fb", "/etc/passwd", "assets//x", "./x", "a\\..\\b", "a%00b", "bad%zz", ""]
+    for raw in escapes { assert RelPath.parse(raw).is_none() }
+}
+
+test "the server never reads outside the doc or the editor" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty, std.sys.Clock.Fixed, Native } {
+        seed_doc()?
+        let targets: Vec<str> = ["/doc/../secret.txt", "/doc/assets/../../secret.txt", "/doc/%2e%2e/secret.txt", "/editor/../ads/secret.txt", "/doc//ads/secret.txt"]
+        for target in targets {
+            let answer = served(.Get, target, "")
+            assert answer.status == 400 || answer.status == 404
+            assert !text_of(answer).contains("outside the doc")
+        }
+    }
+}
+
+test "a PUT replaces the doc and changes the version everywhere" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty, std.sys.Clock.Fixed, Native } {
+        seed_doc()?
+        let before = served(.Get, "/api/doc", "").header("X-Doc-Version")
+        assert before.is_some()
+        assert text_of(served(.Get, "/api/version", "")) == "{\"version\":\"${before ?? ""}\"}"
+        let saved = served(.Put, "/api/doc", "<main id=canvas>two and more</main>")
+        let after = served(.Get, "/api/doc", "")
+        assert text_of(after) == "<main id=canvas>two and more</main>"
+        assert after.header("X-Doc-Version") != before
+        assert text_of(saved) == "{\"ok\":true,\"version\":\"${after.header("X-Doc-Version") ?? ""}\"}"
+        assert std.sys.Fs.read_text("/ads/a.ad/index.html")? == "<main id=canvas>two and more</main>"
+    }
+}
+
+test "an empty PUT is refused and leaves the doc alone" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty, std.sys.Clock.Fixed, Native } {
+        seed_doc()?
+        assert served(.Put, "/api/doc", "").status == 400
+        assert std.sys.Fs.read_text("/ads/a.ad/index.html")? == "<main id=canvas>one</main>"
+    }
+}
+
+test "export asks parse with defaults and refuse bad values" {
+    let doc = Doc.at(HOME_DOC)
+    let plain = export_job(doc, std.bytes.of_str(""))?
+    assert plain.scale == 2
+    assert plain.format == Format.Png
+    assert plain.output == "/ads/a.ad/export/a.png"
+    let asked = export_job(doc, std.bytes.of_str("{\"scale\":1,\"format\":\"jpg\"}"))?
+    assert asked.scale == 1
+    assert asked.format == Format.Jpeg
+    assert asked.output == "/ads/a.ad/export/a.jpg"
+    assert (try export_job(doc, std.bytes.of_str("{\"format\":\"exe\"}"))).err().map { move f => f.code } == .Some(Code.Usage)
+    assert (try export_job(doc, std.bytes.of_str("{\"scale\":0}"))).err().map { move f => f.code } == .Some(Code.Usage)
+    assert (try export_job(doc, std.bytes.of_str("not json"))).err().map { move f => f.code } == .Some(Code.Usage)
+}
+
+test "only a version request starts the idle clock" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty, std.sys.Clock.Fixed, Native } {
+        seed_doc()?
+        let beat = std.sync.Atomic.new<u64>(0)
+        let _ = served_with(.Get, "/api/doc", "", beat)
+        assert beat.load(.Relaxed) == 0
+        let _ = served_with(.Get, "/api/version", "", beat)
+        assert beat.load(.Relaxed) != 0
+    }
+}
+
+test "the server stops 15 s after the last heartbeat, never before the first" {
+    let second: u64 = 1_000_000_000
+    assert !idle_expired(0, 500 * second)
+    assert !idle_expired(10 * second, 24 * second)
+    assert idle_expired(10 * second, 25 * second)
+    assert idle_expired(10 * second, 90 * second)
+}

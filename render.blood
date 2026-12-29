@@ -1,0 +1,107 @@
+namespace img
+
+pub const DEFAULT_CHROME: str = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+pub const DEFAULT_SCALE: u32 = 2
+priv const MAX_SCALE: u32 = 8
+priv const CHROME_TIMEOUT_NS: u64 = 60_000_000_000
+priv const RENDER_QUALITY: u32 = 90
+priv const RENDER_BACKGROUND: u32 = 0xffffff
+
+pub struct RenderJob {
+    doc: Doc,
+    output: str,
+    format: Format,
+    scale: u32,
+}
+
+pub fn scale_of(label: str, given: Option<str>) -> u32 fails { Failure } {
+    match given {
+        .Some(text) => whole_number(label, text, 1, MAX_SCALE)?,
+        .None => DEFAULT_SCALE,
+    }
+}
+
+pub fn RenderJob.parse(args: RenderArgs) -> RenderJob needs { std.sys.Fs } fails { Failure } {
+    let format = match Format.of_path(args.output) {
+        .Some(f) => f,
+        .None => fail usage("cannot tell the format from -o '${args.output}'. End it with an extension of one of ${format_names()}."),
+    }
+    let scale = scale_of("--scale", args.scale)?
+    RenderJob { doc: Doc.locate(args.doc)?, output: args.output.clone(), format, scale }
+}
+
+priv fn render_failed(move message: str) -> Failure {
+    Failure { code: .RenderFailed, message }
+}
+
+pub fn file_url(path: str) -> str {
+    let url = "file://"
+    std.enc.push_percent(mut url, path, .Path)
+    url
+}
+
+pub fn chrome_command(chrome: str, index: str, size: CanvasSize, scale: u32, shot: str, profile: str) -> std.sys.Command {
+    let cmd = std.sys.command(chrome)
+    let args: Vec<str> = [
+        "--headless=new",
+        "--allow-file-access-from-files",
+        "--hide-scrollbars",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-extensions",
+        "--force-device-scale-factor=$scale",
+        "--window-size=${size.w},${size.h}",
+        "--user-data-dir=$profile",
+        "--screenshot=$shot",
+        file_url(index),
+    ]
+    for a in args { std.sys.arg(mut cmd, a) }
+    std.sys.timeout(mut cmd, CHROME_TIMEOUT_NS)
+    cmd
+}
+
+priv fn screenshot(doc: Doc, size: CanvasSize, scale: u32, scratch: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Failure } {
+    let chrome = std.sys.Env.var("IMG_CHROME") ?? DEFAULT_CHROME
+    let shot = std.path.join(scratch, "shot.png")
+    let cmd = chrome_command(chrome, doc.index, size, scale, shot, std.path.join(scratch, "profile"))
+    let ran = try { std.sys.Process.run(cmd)? } catch {
+        std.sys.IoError { kind, .. } => fail render_failed("cannot run Chrome at '$chrome' (${kind.message()}). Install Google Chrome, or point IMG_CHROME at a Chrome or Chromium binary."),
+        std.sys.Nonzero { output } => fail render_failed("Chrome failed to render '${doc.index}': ${output.stderr.trim()}"),
+    }
+    std.sys.Fs.read(shot) catch {
+        _ => fail render_failed("Chrome wrote no screenshot for '${doc.index}': ${ran.stderr.trim()}"),
+    }
+}
+
+pub fn render(job: RenderJob) -> RunReport needs { std.sys.Fs, std.sys.Process, std.sys.Env, Native } fails { Failure } {
+    let laps = Laps.start()
+    let html = std.text.from_utf8(read(job.doc.index)?) catch {
+        Malformed => fail Failure { code: .DecodeFailed, message: "'${job.doc.index}' is not UTF-8 text." },
+        _ => ?,
+    }
+    let .Some(size) = canvas_size(html) else {
+        fail usage("'${job.doc.index}' gives #canvas no pixel size. Give #canvas a pixel width and height, as in #canvas{width:1080px;height:1350px}.")
+    }
+    let scratch = std.path.join(std.sys.temp_dir(), "img-render-${std.sys.Process.pid()}-${std.perf.now_ns()}")
+    defer std.sys.Fs.remove_tree(scratch) ?? ()
+    let shot = screenshot(job.doc, size, job.scale, scratch)?
+    let seen = inspect(shot, "the Chrome screenshot")?
+    if seen.w != size.w * job.scale || seen.h != size.h * job.scale {
+        fail render_failed("Chrome drew ${seen.w}x${seen.h} for a ${size.w}x${size.h} canvas at scale ${job.scale}. Check that #canvas is the only content of the body.")
+    }
+    let encoded = if job.format is .Png { shot } else {
+        encode(decode(shot, seen, "the Chrome screenshot")?, job.format, RENDER_QUALITY, RENDER_BACKGROUND)?
+    }
+    write(job.output, move encoded)?
+    RunReport {
+        ok: true,
+        input: job.doc.index.clone(),
+        output: job.output.clone(),
+        format: job.format.name(),
+        width: seen.w,
+        height: seen.h,
+        ops: ["render"],
+        ms: laps.total(),
+        timings: .None,
+    }
+}

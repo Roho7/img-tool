@@ -1,0 +1,271 @@
+namespace img
+
+@derive(Copy, Eq, Show)
+pub enum Route { Shell, EditorAsset, DocFile, DocRead, DocWrite, Version, Export }
+
+pub struct RouteRow {
+    method: http.Method,
+    pattern: str,
+    route: Route,
+}
+
+pub fn route_table() -> Vec<RouteRow> {
+    [
+        RouteRow { method: .Get, pattern: "/", route: .Shell },
+        RouteRow { method: .Get, pattern: "/editor/*path", route: .EditorAsset },
+        RouteRow { method: .Get, pattern: "/doc/*path", route: .DocFile },
+        RouteRow { method: .Get, pattern: "/api/doc", route: .DocRead },
+        RouteRow { method: .Put, pattern: "/api/doc", route: .DocWrite },
+        RouteRow { method: .Get, pattern: "/api/version", route: .Version },
+        RouteRow { method: .Post, pattern: "/api/export", route: .Export },
+    ]
+}
+
+pub fn Route.of_id(id: u32) -> Option<Route> {
+    route_table().get_view(id.to_u64()).map { move row => row.route }
+}
+
+pub struct RelPath {
+    priv text: str,
+}
+
+pub fn RelPath.parse(raw: str) -> Option<RelPath> {
+    let text = ""
+    if (try std.enc.push_percent_decode(mut text, raw)).is_err() { return .None }
+    let unsafe_byte = text.find_byte_from(0) { b => b < 0x20 || b == 0x7f || b == '\\' }
+    if unsafe_byte.is_some() { return .None }
+    for segment in text.split("/") {
+        if segment.is_empty() || segment == "." || segment == ".." { return .None }
+    }
+    .Some(RelPath { text })
+}
+
+pub fn RelPath.under(p: RelPath, root: str) -> str {
+    std.path.join(root, p.text)
+}
+
+priv struct MediaRow {
+    extension: str,
+    media: str,
+}
+
+priv fn media_table() -> Vec<MediaRow> {
+    [
+        MediaRow { extension: "html", media: "text/html; charset=utf-8" },
+        MediaRow { extension: "js", media: "text/javascript; charset=utf-8" },
+        MediaRow { extension: "mjs", media: "text/javascript; charset=utf-8" },
+        MediaRow { extension: "css", media: "text/css; charset=utf-8" },
+        MediaRow { extension: "json", media: "application/json" },
+        MediaRow { extension: "svg", media: "image/svg+xml" },
+        MediaRow { extension: "png", media: "image/png" },
+        MediaRow { extension: "jpg", media: "image/jpeg" },
+        MediaRow { extension: "jpeg", media: "image/jpeg" },
+        MediaRow { extension: "webp", media: "image/webp" },
+        MediaRow { extension: "gif", media: "image/gif" },
+        MediaRow { extension: "avif", media: "image/avif" },
+        MediaRow { extension: "ttf", media: "font/ttf" },
+        MediaRow { extension: "otf", media: "font/otf" },
+        MediaRow { extension: "woff", media: "font/woff" },
+        MediaRow { extension: "woff2", media: "font/woff2" },
+    ]
+}
+
+pub fn content_type(path: str) -> str {
+    let .Some(dot) = (try std.text.rfind(path, ".")).ok() else { return "application/octet-stream" }
+    let extension = std.text.ascii_lower_str(path[dot + 1..].clone())
+    for row in media_table() {
+        if row.extension == extension { return row.media.clone() }
+    }
+    "application/octet-stream"
+}
+
+pub const IDLE_NS: u64 = 15_000_000_000
+priv const MAX_BODY: u64 = 268_435_456
+
+pub fn idle_expired(last_beat_ns: u64, now_ns: u64) -> bool {
+    last_beat_ns != 0 && now_ns >= last_beat_ns && now_ns - last_beat_ns >= IDLE_NS
+}
+
+@derive(std.Json)
+pub struct ExportAsk {
+    scale: Option<u32>,
+    format: Option<str>,
+}
+
+@derive(std.Json)
+pub struct VersionReport {
+    version: str,
+}
+
+@derive(std.Json)
+pub struct SavedReport {
+    ok: bool,
+    version: str,
+}
+
+@derive(std.Json)
+pub struct StartReport {
+    ok: bool,
+    url: str,
+    doc: str,
+}
+
+pub fn Code.http_status(c: Code) -> u16 {
+    match c {
+        .Usage => 400,
+        .ReadFailed => 404,
+        _ => 500,
+    }
+}
+
+priv fn refusal(status: u16, f: Failure) -> http.Response {
+    http.Response.json(status, f.report())
+}
+
+priv fn file(path: str, shown: str) -> http.Response needs { std.sys.Fs } fails { Failure } {
+    let bytes = std.sys.Fs.read(path) catch {
+        _ => fail Failure { code: .ReadFailed, message: "no file at '$shown'." },
+    }
+    http.Response.bytes(200, move bytes).with_content_type(content_type(path))
+}
+
+priv fn asset(req: http.Request, root: str) -> http.Response needs { std.sys.Fs } fails { Failure } {
+    let raw = req.param(0) ?? ""
+    let .Some(path) = RelPath.parse(raw) else {
+        fail usage("'$raw' is not a path inside the served directory. Use plain names separated by '/', with no '..'.")
+    }
+    file(path.under(root), raw)?
+}
+
+pub fn export_job(doc: Doc, body: [u8]) -> RenderJob fails { Failure } {
+    let text = (try std.text.from_utf8_slice(body)).ok() ?? ""
+    let ask = if text.trim().is_empty() { ExportAsk { scale: .None, format: .None } } else {
+        std.json.decode<ExportAsk>(text) catch {
+            _ => fail usage("the export body must be JSON like {\"scale\":2,\"format\":\"png\"}, with both keys optional."),
+        }
+    }
+    let extension = std.text.ascii_lower_str(ask.format ?? "png")
+    let .Some(format) = Format.from_extension(extension) else {
+        fail usage("export format '$extension' is unknown. Use one of: ${format_names()}.")
+    }
+    let scale = scale_of("scale", ask.scale.map { move n => "$n" })?
+    let output = std.path.join(std.path.join(doc.dir, "export"), "${doc.name}.$extension")
+    RenderJob { doc: Doc.at(doc.dir), output, format, scale }
+}
+
+priv fn save(doc: Doc, body: [u8]) -> http.Response needs { std.sys.Fs } fails { Failure } {
+    if body.is_empty() { fail usage("PUT /api/doc got an empty body. Send the whole new $INDEX.") }
+    std.sys.Fs.write_atomic(doc.index, body) catch {
+        e => fail Failure { code: .WriteFailed, message: "cannot write '${doc.index}' ($e). Check that the doc directory is writable." },
+    }
+    http.Response.json(200, SavedReport { ok: true, version: doc.version()? })
+}
+
+pub layer EditApp(doc: Doc, editor: str, beat: std.sync.Atomic<u64>): http.App needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, Native } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let id: u32 = 0
+        for row in route_table() {
+            b.add(row.method, row.pattern, id)?
+            id += 1
+        }
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let answer = match Route.of_id(req.route_id) {
+            .None => refusal(if req.match_status == 405 { 405 } else { 404 }, usage("no route for this method and path. See the API table in img's README.")),
+            .Some(route) => try { answer(route, req, doc, editor, beat)? } catch {
+                Failure { code, message } => refusal(code.http_status(), Failure { code, message }),
+            },
+        }
+        answer.with_header("Cache-Control", "no-store")
+    }
+}
+
+priv fn answer(route: Route, req: http.Request, doc: Doc, editor: str, beat: std.sync.Atomic<u64>) -> http.Response needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, Native } fails { Failure } {
+    match route {
+        .Shell => file(std.path.join(editor, INDEX), "/")?,
+        .EditorAsset => asset(req, editor)?,
+        .DocFile => asset(req, doc.dir)?,
+        .DocRead => file(doc.index, "/api/doc")?.with_header("X-Doc-Version", doc.version()?),
+        .DocWrite => save(doc, req.body_bytes())?,
+        .Version => {
+            beat.store(std.num.max(std.sys.Clock.now(), 1), .Relaxed)
+            http.Response.json(200, VersionReport { version: doc.version()? })
+        },
+        .Export => {
+            let report = render(export_job(doc, req.body_bytes())?)?
+            if beat.load(.Relaxed) != 0 { beat.store(std.num.max(std.sys.Clock.now(), 1), .Relaxed) }
+            http.Response.json(200, report)
+        },
+    }
+}
+
+pub fn editor_dir() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Failure } {
+    let dir = match std.sys.Env.var("IMG_EDITOR_DIR") {
+        .Some(given) => given,
+        .None => try {
+            let bin = std.path.parent(std.sys.Fs.resolve(std.sys.Process.self_path()?)?)?
+            std.path.normalize(std.path.join(bin, "../share/img/editor"))
+        } catch {
+            _ => fail Failure { code: .ReadFailed, message: "cannot find img's own path to locate the editor. Set IMG_EDITOR_DIR to the editor directory." },
+        },
+    }
+    let shell = std.path.join(dir, INDEX)
+    if !(std.sys.Fs.exists(shell) ?? false) {
+        fail Failure { code: .ReadFailed, message: "no editor at '$shell'. Run `make install` in the img-tool repo, or set IMG_EDITOR_DIR to the editor directory." }
+    }
+    dir
+}
+
+priv fn port_of(given: Option<str>) -> u16 fails { Failure } {
+    match given {
+        .Some(text) => whole_number("--port", text, 0, 65_535)?.to_u16(),
+        .None => 0,
+    }
+}
+
+priv fn open_window(url: str) needs { std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    let cmd = std.sys.command("open")
+    let profile = std.path.join(std.sys.home_dir() ?? std.sys.temp_dir(), ".cache/img/chrome-edit")
+    let args: Vec<str> = ["-na", "Google Chrome", "--args", "--app=$url", "--user-data-dir=$profile"]
+    for a in args { std.sys.arg(mut cmd, a) }
+    let opened = match try std.sys.Process.run_status(cmd) {
+        .Ok(output) => output.status == std.sys.Exit.Code { code: 0 },
+        .Err(_) => false,
+    }
+    if !opened { std.sys.Stdio.eprintln("img: could not open Google Chrome. Open $url yourself.") }
+}
+
+priv fn serve_until_idle(listener: std.os.Fd, signals: std.sys.SignalWatcher, doc: Doc, editor: str, beat: std.sync.Atomic<u64>) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, Native } fails { std.sys.IoError, http.RouteConflict } {
+    let options = http.ServeOptions {
+        config: http.Config { max_body: MAX_BODY },
+        tick_ms: .Some(500),
+        drain_ms: 1000,
+    }
+    provide { EditApp(doc, editor, beat) } {
+        http.serve_on_signals(listener, signals, options, { _ =>
+            if idle_expired(beat.load(.Relaxed), std.sys.Clock.now()) { .Stop } else { .Continue }
+        })?
+    }
+}
+
+pub fn edit(args: EditArgs) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, Native } fails { Failure } {
+    let doc = Doc.locate(args.doc)?
+    let editor = editor_dir()?
+    let wanted = port_of(args.port)?
+    let beat = std.sync.Atomic.new<u64>(0)
+    let served = try {
+        let listener = http.listen(wanted)?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let url = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}/"
+        let _ = print(std.json.encode(StartReport { ok: true, url: url.clone(), doc: doc.dir.clone() }))
+        if !args.no_open { open_window(url) }
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer signals.close() ?? ()
+        serve_until_idle(listener, signals, doc, editor, beat)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail Failure { code: .ServeFailed, message: "cannot serve on 127.0.0.1:$wanted (${kind.message()}). Pick another --port, or 0 for a free one." },
+        conflict => fail Failure { code: .ServeFailed, message: "the editor's route table is invalid ($conflict). This is a bug in img." },
+    }
+    served
+}

@@ -1,0 +1,67 @@
+namespace img
+
+priv fn page(css: str, main: str) -> str {
+    "<!doctype html><html><head><style>$css</style></head><body>$main<h1>hi</h1></main></body></html>"
+}
+
+test "canvas size comes from the #canvas rule" {
+    let html = page("*{margin:0}#canvas{width:1080px;height:1350px;background:#F9D3DF}#canvas>*{position:absolute}", "<main id=\"canvas\">")
+    assert canvas_size(html) == .Some(CanvasSize { w: 1080, h: 1350 })
+}
+
+test "canvas size reads spaced and multi-line css" {
+    let html = page("#canvas {\n  max-width: 9px;\n  width: 800px;\n  HEIGHT : 600.0px ;\n}", "<main id=canvas>")
+    assert canvas_size(html) == .Some(CanvasSize { w: 800, h: 600 })
+}
+
+test "inline style on main wins over the rule" {
+    let html = page("#canvas{width:1080px;height:1350px}", "<main id=\"canvas\" style=\"width: 1200px; height:628px; background:red\">")
+    assert canvas_size(html) == .Some(CanvasSize { w: 1200, h: 628 })
+}
+
+test "inline style can give one side and the rule the other" {
+    let html = page("#canvas{width:1080px;height:1350px}", "<main style='height:1080px' id='canvas'>")
+    assert canvas_size(html) == .Some(CanvasSize { w: 1080, h: 1080 })
+}
+
+test "canvas size is refused without pixel sides" {
+    assert canvas_size(page("#canvas{width:100%;height:1350px}", "<main id=\"canvas\">")).is_none()
+    assert canvas_size(page("#canvas>*{width:10px;height:10px}", "<main id=\"canvas\">")).is_none()
+    assert canvas_size(page("#canvas2{width:10px;height:10px}", "<main id=\"canvas2\">")).is_none()
+    assert canvas_size(page("", "<main id=\"other\" style=\"width:10px;height:10px\">")).is_none()
+}
+
+test "doc name drops the folder's extension" {
+    assert doc_name("/ads/prompter.ad") == "prompter"
+    assert doc_name("/ads/summer.sale.ad") == "summer.sale"
+    assert doc_name("/ads/plain") == "plain"
+    assert doc_name("/ads/.hidden") == ".hidden"
+}
+
+test "locate accepts the folder or its index.html and refuses anything else" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/ads/a.ad")?
+        std.sys.write_text("/ads/a.ad/index.html", "<main id=canvas>")?
+        std.sys.write_text("/ads/a.ad/notes.txt", "x")?
+        std.sys.Fs.make_dir_all("/ads/empty.ad")?
+        assert Doc.locate("/ads/a.ad")?.index == "/ads/a.ad/index.html"
+        let via_index = Doc.locate("/ads/a.ad/index.html")?
+        assert via_index.dir == "/ads/a.ad"
+        assert via_index.name == "a"
+        assert (try Doc.locate("/ads/a.ad/notes.txt")).err().map { move f => f.code } == .Some(Code.ReadFailed)
+        assert (try Doc.locate("/ads/empty.ad")).err().map { move f => f.code } == .Some(Code.ReadFailed)
+        assert (try Doc.locate("/ads/missing.ad")).err().map { move f => f.code } == .Some(Code.ReadFailed)
+    }
+}
+
+test "version changes when the doc is written" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/ads/a.ad")?
+        std.sys.write_text("/ads/a.ad/index.html", "one")?
+        let doc = Doc.at("/ads/a.ad")
+        let before = doc.version()?
+        assert doc.version()? == before
+        std.sys.Fs.write_atomic(doc.index, std.bytes.of_str("one and more"))?
+        assert doc.version()? != before
+    }
+}

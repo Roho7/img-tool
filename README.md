@@ -1,6 +1,6 @@
 # img
 
-`img` crops an image, cuts out its subject, resizes it and converts its format, in one call that prints one JSON object. It is written in [Blood](https://github.com/anomalyco/blood) and runs on macOS 15+ (arm64) only, because background removal and HEIC/AVIF use Apple Vision and ImageIO.
+`img` crops an image, cuts out its subject, resizes it and converts its format, in one call that prints one JSON object. It also renders an HTML ad to an image (`img render`) and serves a layer editor for it (`img edit`). It is written in [Blood](https://github.com/anomalyco/blood) and runs on macOS 15+ (arm64) only, because background removal and HEIC/AVIF use Apple Vision and ImageIO.
 
 ## Install
 
@@ -9,6 +9,8 @@ export PATH="$HOME/.blood/bin:$PATH"   # Blood 0.0.26
 make install                            # builds build/img and copies it to ~/.local/bin/img
 ```
 
+`make install` also copies `editor/`, when the repo has one, to `~/.local/share/img/editor`, where `img edit` looks for it. `img render` and `img edit` need Google Chrome.
+
 Put `~/.local/bin` on your `PATH`, or call `~/.local/bin/img` directly.
 
 ## Commands
@@ -16,9 +18,11 @@ Put `~/.local/bin` on your `PATH`, or call `~/.local/bin/img` directly.
 ```sh
 img info <input>
 img <input> -o <output> [flags]
+img render <doc> -o <output> [--scale N]
+img edit <doc> [--port N] [--no-open]
 ```
 
-Both print exactly one JSON object and a newline on stdout. Nothing else is printed, except by `--help`. To read a file literally named `info`, write `img ./info -o out.png`.
+Each prints exactly one JSON object and a newline on stdout. Nothing else is printed, except by `--help`. To read a file literally named `info`, `render` or `edit`, write `img ./info -o out.png`.
 
 ### `img info <input>`
 
@@ -61,6 +65,49 @@ Flag order does not matter. Every run does these steps in this order, skipping t
 
 So crop amounts are measured on the input, the subject is found in the cropped image, and `--width`/`--height` are the final size.
 
+## Docs
+
+A doc is a directory that holds `index.html` and the assets it references by relative path. `img render` and `img edit` take the directory or the path of its `index.html`.
+
+- `<body>` holds exactly one `<main id="canvas">`. `#canvas` has a pixel `width` and `height`, a background, `position:relative` and `overflow:hidden`. That size is the image size at scale 1.
+- Every element child of `#canvas` is a layer, and the doc's CSS sets `#canvas>*{position:absolute}`. A layer is placed by a class in `<style>` or by inline style, and inline style wins.
+- `img` is an image layer, `svg` is vector art, and any other element is text. `data-name="Headline"` labels a layer and `data-locked` stops selection.
+- The editor only writes inside `<main id="canvas">`. The head, `<style>` and scripts stay byte for byte.
+
+The canvas size is the `width` and `height` in `px` of the `#canvas{...}` rules, a later rule winning over an earlier one, then of the inline style of `<main id="canvas">`, which wins over both. Each side is read on its own.
+
+### `img render <doc> -o <output> [--scale N]`
+
+```json
+{"ok":true,"input":"/ads/prompter.ad/index.html","output":"out/prompter.png","format":"png","width":2160,"height":2700,"ops":["render"],"ms":1261}
+```
+
+Headless Chrome draws `index.html` in a window the size of `#canvas` and screenshots it. `--scale` is the device pixels per CSS pixel, `1` to `8`, default `2`, so a 1080x1350 canvas gives 2160x2700. The `-o` extension picks the format from the table below. `png` is Chrome's own file. Other formats go through the same encoder as the rest of `img`, at quality 90 on a white background.
+
+Chrome is `$IMG_CHROME`, or `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`. Each run uses a throwaway profile, so runs do not disturb each other or your browser. Chrome takes about 1 s, and sometimes 3 to 7 s on a busy machine.
+
+### `img edit <doc> [--port N] [--no-open]`
+
+```json
+{"ok":true,"url":"http://127.0.0.1:55100/","doc":"/ads/prompter.ad"}
+```
+
+Starts a server on `127.0.0.1`, prints that line and keeps running. `--port 0`, the default, picks a free port. Unless `--no-open` is given, it opens the URL as a Google Chrome app window with the profile `~/.cache/img/chrome-edit`. The editor files come from `$IMG_EDITOR_DIR`, or from `../share/img/editor` beside the `img` binary.
+
+The server stops on Ctrl-C, or 15 s after the last `GET /api/version` once one has arrived. The editor polls that route, so closing its window ends the process. It prints nothing on exit and exits `0`.
+
+| Method and path | Answer |
+|---|---|
+| `GET /` | The editor shell, `index.html` in the editor directory. |
+| `GET /editor/<path>` | A file in the editor directory. |
+| `GET /doc/<path>` | A file in the doc directory. `/doc/index.html` is the document. |
+| `GET /api/doc` | `index.html` as `text/html; charset=utf-8`, with the header `X-Doc-Version: <v>`. |
+| `PUT /api/doc` | The body becomes the new `index.html`, written to a temp file and renamed. Answers `{"ok":true,"version":"<v>"}`. An empty body is refused. Bodies up to 256 MiB are accepted. |
+| `GET /api/version` | `{"version":"<v>"}`. This is also the heartbeat. |
+| `POST /api/export` | Body `{"scale":2,"format":"png"}`, both optional. Renders like `img render` to `<doc>/export/<docname>.<format>` and answers with that run's JSON. `<docname>` is the directory name without its extension. |
+
+`<v>` is the file's modification time in nanoseconds and its size, as `<mtime>-<size>`. Treat it as opaque. It changes when anyone writes the file. Every answer carries `Cache-Control: no-store`. A path with `..`, an empty segment or a backslash is refused. A failure answers the JSON shape below with status `400` for `usage`, `404` for `read_failed` or an unknown path, `405` for a wrong method, and `500` otherwise.
+
 ## Failures
 
 A failure prints this shape and exits non-zero. Exit `2` is a bad command line (`usage`). Exit `1` is everything else. The message names the bad value and what to do about it.
@@ -71,8 +118,8 @@ A failure prints this shape and exits non-zero. Exit `2` is a bad command line (
 
 | Code | Meaning |
 |---|---|
-| `usage` | Unknown flag, missing `-o`, a value that does not parse, or an output format that cannot be told. |
-| `read_failed` | The input path is missing or unreadable. |
+| `usage` | Unknown flag, missing `-o`, a value that does not parse, an output format that cannot be told, or a doc whose `#canvas` has no pixel width and height. |
+| `read_failed` | The input path or doc is missing or unreadable, or `img edit` cannot find its editor files. |
 | `unsupported_format` | The input is not an image `img` can read. |
 | `decode_failed` | The input is damaged, cut short, or over 67,108,864 pixels. |
 | `crop_out_of_bounds` | The crop leaves less than 1 px. |
@@ -81,6 +128,8 @@ A failure prints this shape and exits non-zero. Exit `2` is a bad command line (
 | `resize_failed` | The requested size is over 67,108,864 pixels. |
 | `encode_failed` | The format cannot hold the image, for example `gif` with more than 256 colors or partial transparency. |
 | `write_failed` | The output path cannot be written. |
+| `render_failed` | Chrome is missing, exited with an error, or drew a different size than the canvas. |
+| `serve_failed` | `img edit` cannot listen on the port. |
 
 ## Formats
 
@@ -112,6 +161,15 @@ img photo.png -o thumb.jpg --width 512 --height 512 --fit cover --quality 80
 
 # Trim 100 px off the top and 10% off the bottom, cut out the subject, then shrink to 600 px wide.
 img photo.heic -o out/hero.webp --crop-top 100 --crop-bottom 10% --remove-bg --width 600
+```
+
+```sh
+# Render an ad at 2x, then as a JPEG at 1x.
+img render ads/prompter.ad -o out/prompter.png
+img render ads/prompter.ad -o out/prompter.jpg --scale 1
+
+# Open the layer editor on it.
+img edit ads/prompter.ad
 ```
 
 ## Speed

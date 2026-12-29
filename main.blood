@@ -1,6 +1,6 @@
 namespace img
 
-priv fn read(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
+pub fn read(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
     std.sys.Fs.read(path) catch {
         e => fail Failure {
             code: .ReadFailed,
@@ -9,7 +9,7 @@ priv fn read(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
     }
 }
 
-priv fn write(path: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails { Failure } {
+pub fn write(path: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails { Failure } {
     try {
         if (try std.path.parent(path)).ok() is .Some(dir) && !dir.is_empty() { std.sys.Fs.make_dir_all(dir)? }
         std.sys.Fs.write(path, bytes)?
@@ -61,14 +61,19 @@ pub fn run(job: Job) -> RunReport needs { std.sys.Fs, Native } fails { Failure }
     }
 }
 
-priv fn execute(command: Cli) -> str needs { std.sys.Fs, Native } fails { Failure } {
+priv fn execute(command: Cli) -> Option<str> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, Native } fails { Failure } {
     match command {
-        .Info(args) => std.json.encode(info(args.input)?),
-        .Run(args) => std.json.encode(run(Job.parse(args)?)?),
+        .Info(args) => .Some(std.json.encode(info(args.input)?)),
+        .Run(args) => .Some(std.json.encode(run(Job.parse(args)?)?)),
+        .Render(args) => .Some(std.json.encode(render(RenderJob.parse(args)?)?)),
+        .Edit(args) => {
+            edit(args)?
+            .None
+        },
     }
 }
 
-priv fn print(text: str) -> bool needs { std.sys.Stdio } {
+pub fn print(text: str) -> bool needs { std.sys.Stdio } {
     try {
         std.sys.Stdio.write_out(text)?
         std.sys.Stdio.write_out("\n")?
@@ -81,7 +86,7 @@ priv fn refuse(f: Failure) -> u8 needs { std.sys.Stdio } {
     f.code.exit_status()
 }
 
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } {
     let spec = cli.with_error_style(cli.describe<Cli>("img"), .Compact { prefix: "" })
     let command = try { cli.parse_spec<Cli>(move spec, std.os.args())? } catch {
         cli.Usage { message, code, .. } => {
@@ -92,5 +97,8 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
     let done = try { provide { Native } { execute(command)? } } catch {
         Failure { code, message } => return refuse(Failure { code, message }),
     }
-    if print(done) { 0 } else { 1 }
+    match done {
+        .Some(report) => if print(report) { 0 } else { 1 },
+        .None => 0,
+    }
 }
