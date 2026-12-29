@@ -44,11 +44,11 @@ pub struct ResizePlan {
 priv fn hundredths(text: str) -> Option<u32> {
     let parts = text.split(".")
     if parts.len() > 2 || parts[0].is_empty() { return .None }
-    let whole = std.num.parse_u32(parts[0]) catch { _ => return .None }
+    let whole = (try std.num.parse_u32(parts[0])).ok()?
     let fraction: u32 = if parts.len() == 1 { 0 } else {
         let digits = parts[1]
         if digits.is_empty() || digits.len() > 2 { return .None }
-        let n = std.num.parse_u32(digits) catch { _ => return .None }
+        let n = (try std.num.parse_u32(digits)).ok()?
         if digits.len() == 1 { n * 10 } else { n }
     }
     if whole > 100 { return .None }
@@ -61,8 +61,7 @@ pub fn Edge.parse(text: str) -> Option<Edge> {
         if points.to_u64() > FULL { return .None }
         return .Some(.Pct(points))
     }
-    let px = std.num.parse_u32(text) catch { _ => return .None }
-    .Some(.Px(px))
+    .Some(.Px((try std.num.parse_u32(text)).ok()?))
 }
 
 pub fn Edge.pixels(e: Edge, extent: u32) -> u64 {

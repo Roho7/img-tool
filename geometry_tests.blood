@@ -4,7 +4,7 @@ priv fn px(top: u32, bottom: u32, left: u32, right: u32) -> Crop {
     Crop { top: .Px(top), bottom: .Px(bottom), left: .Px(left), right: .Px(right) }
 }
 
-priv fn refusal(c: Crop, w: u32, h: u32) -> str {
+priv fn crop_said(c: Crop, w: u32, h: u32) -> str {
     try {
         let _ = c.bounds(w, h)?
         "accepted"
@@ -49,11 +49,11 @@ test "pixels and percents mix across edges" {
 
 test "a crop that leaves one pixel is allowed and one that leaves none is refused" {
     assert px(0, 0, 4, 5).bounds(10, 10)? == Region { x: 4, y: 0, w: 1, h: 10 }
-    assert refusal(px(0, 0, 5, 5), 10, 10) == "crop_out_of_bounds"
-    assert refusal(px(6, 6, 0, 0), 10, 10) == "crop_out_of_bounds"
-    assert refusal(px(0, 0, 4_000_000_000, 4_000_000_000), 10, 10) == "crop_out_of_bounds"
+    assert crop_said(px(0, 0, 5, 5), 10, 10) == "crop_out_of_bounds"
+    assert crop_said(px(6, 6, 0, 0), 10, 10) == "crop_out_of_bounds"
+    assert crop_said(px(0, 0, 4_000_000_000, 4_000_000_000), 10, 10) == "crop_out_of_bounds"
     let all = Crop { top: .Pct(5000), bottom: .Pct(5000), left: .Px(0), right: .Px(0) }
-    assert refusal(all, 10, 10) == "crop_out_of_bounds"
+    assert crop_said(all, 10, 10) == "crop_out_of_bounds"
 }
 
 priv fn size(r: Resize, w: u32, h: u32) -> (u32, u32) {

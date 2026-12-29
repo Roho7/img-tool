@@ -82,12 +82,11 @@ priv fn crop_of(args: RunArgs) -> Option<Crop> fails { Failure } {
 }
 
 priv fn whole_number(flag: str, text: str, lowest: u32, highest: u32) -> u32 fails { Failure } {
-    let n = std.num.parse_u32(text) catch { _ => std.u32.MAX }
     let digits_only = !text.is_empty() && text.find_byte_from(0) { b => !std.text.is_ascii_digit(b) }.is_none()
-    if !digits_only || n < lowest || n > highest {
-        fail usage("$flag got '$text'. Give a whole number from $lowest to $highest.")
+    match (try std.num.parse_u32(text)).ok() {
+        .Some(n) if digits_only && n >= lowest && n <= highest => n,
+        _ => fail usage("$flag got '$text'. Give a whole number from $lowest to $highest."),
     }
-    n
 }
 
 priv fn side(flag: str, given: Option<str>) -> Option<u32> fails { Failure } {
@@ -131,12 +130,11 @@ priv fn format_of(args: RunArgs) -> Format fails { Failure } {
 
 priv fn background_of(given: Option<str>) -> u32 fails { Failure } {
     let .Some(text) = given.clone() else { return 0xffffff }
-    let rgb = std.num.parse_u64_radix(text, 16) catch { _ => 0 }
-    let hex_only = text.find_byte_from(0) { b => !std.text.is_ascii_hexdigit(b) }.is_none()
-    if text.len() != 6 || !hex_only {
-        fail usage("--background got '$text'. Give six hex digits like ffffff or 1a2b3c, without '#'.")
+    let six_hex = text.len() == 6 && text.find_byte_from(0) { b => !std.text.is_ascii_hexdigit(b) }.is_none()
+    match (try std.num.parse_u64_radix(text, 16)).ok() {
+        .Some(rgb) if six_hex => rgb.to_u32(),
+        _ => fail usage("--background got '$text'. Give six hex digits like ffffff or 1a2b3c, without '#'."),
     }
-    rgb.to_u32()
 }
 
 pub fn Job.parse(args: RunArgs) -> Job fails { Failure } {

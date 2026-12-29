@@ -1,5 +1,6 @@
 namespace img
 
+@derive(Copy)
 pub enum Decoder { Blood, ImageIo }
 
 pub struct Input {
@@ -58,9 +59,11 @@ pub fn inspect(bytes: [u8], path: str) -> Input needs { Native } fails { Failure
                 }
             }
         },
+        // ImageIO renders a damaged file as far as it got, so it only takes over for
+        // formats and variants Blood does not implement.
         .Err(e) => match native {
-            .Some(seen) => input_of(seen),
-            .None => fail unreadable(e, path),
+            .Some(seen) if e is .Unsupported => input_of(seen),
+            _ => fail unreadable(e, path),
         },
     }
     if input.w.to_u64() * input.h.to_u64() > image.MAX_RASTER_PIXELS { fail too_large(input.w, input.h, path) }
@@ -72,7 +75,7 @@ pub fn decode(bytes: [u8], input: Input, path: str) -> image.Image needs { Nativ
         .ImageIo => .Malformed,
         .Blood => match try image.decode(bytes, caps()) {
             .Ok(decoded) => return decoded,
-            .Err(e) => e,
+            .Err(e) => if e is .Unsupported { e } else { fail unreadable(e, path) },
         },
     }
     match native_decode(bytes, input.w, input.h) {

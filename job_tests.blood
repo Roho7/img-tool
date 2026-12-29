@@ -1,0 +1,75 @@
+namespace img
+
+priv fn job(line: str) -> Job fails { Failure, cli.Usage } {
+    match cli.parse<Cli>(line.split(" "))? {
+        .Run(args) => Job.parse(args)?,
+        .Info(_) => fail usage("not a run"),
+    }
+}
+
+priv fn refused(line: str) -> str {
+    try {
+        let _ = job(line)?
+        "accepted"
+    } catch {
+        Failure { code, message } => "${code.name()}: $message",
+        cli.Usage { message, .. } => "cli: $message",
+    }
+}
+
+test "a bare conversion takes its format from the output extension and the defaults" {
+    let j = job("in.png -o out.jpg")?
+    assert j.input == "in.png" && j.output == "out.jpg"
+    assert j.format == .Jpeg
+    assert j.crop == .None && j.resize == .None && !j.remove_bg
+    assert j.quality == 90 && j.background == 0xffffff
+    assert j.ops().is_empty()
+}
+
+test "--format overrides the output extension" {
+    assert job("in.png -o out.png --format webp")?.format == .Webp
+    assert job("in.png -o out --format JPG")?.format == .Jpeg
+}
+
+test "crop flags fill their own edge and leave the rest at zero" {
+    let j = job("in.png -o out.png --crop-top 120 --crop-right 10%")?
+    assert j.crop == .Some(Crop { top: .Px(120), bottom: .Px(0), left: .Px(0), right: .Pct(1000) })
+}
+
+test "width and height choose the resize" {
+    assert job("in.png -o out.png --width 800")?.resize == .Some(.Width(800))
+    assert job("in.png -o out.png --height 600")?.resize == .Some(.Height(600))
+    assert job("in.png -o out.png --width 8 --height 6")?.resize == .Some(.Both { w: 8, h: 6, fit: .Contain })
+    assert job("in.png -o out.png --width 8 --height 6 --fit cover")?.resize == .Some(.Both { w: 8, h: 6, fit: .Cover })
+    assert job("in.png -o out.png --fit stretch --height 6 --width 8")?.resize == .Some(.Both { w: 8, h: 6, fit: .Stretch })
+}
+
+test "ops are listed in pipeline order whatever the flag order" {
+    let j = job("in.png --width 8 --remove-bg -o out.png --crop-left 1")?
+    assert j.ops() == ["crop", "remove_bg", "resize"]
+}
+
+test "quality and background are read" {
+    let j = job("in.png -o out.jpg --quality 55 --background 1a2B3c")?
+    assert j.quality == 55 && j.background == 0x1a2b3c
+}
+
+test "a bad value is a usage refusal that names the flag and the value" {
+    assert refused("in.png -o out.png --crop-top 12px").starts_with("usage: --crop-top got '12px'")
+    assert refused("in.png -o out.png --crop-left 150%").starts_with("usage: --crop-left got '150%'")
+    assert refused("in.png -o out.png --width 0").starts_with("usage: --width got '0'")
+    assert refused("in.png -o out.png --height abc").starts_with("usage: --height got 'abc'")
+    assert refused("in.png -o out.png --width 99999999999").starts_with("usage: --width got '99999999999'")
+    assert refused("in.png -o out.png --width 8 --height 8 --fit fill").starts_with("usage: --fit got 'fill'")
+    assert refused("in.png -o out.png --fit cover").starts_with("usage: --fit has nothing to fit")
+    assert refused("in.png -o out.png --format svg").starts_with("usage: --format got 'svg'")
+    assert refused("in.png -o out.txt").starts_with("usage: cannot tell the format from -o 'out.txt'")
+    assert refused("in.png -o out.jpg --quality 0").starts_with("usage: --quality got '0'")
+    assert refused("in.png -o out.jpg --quality 101").starts_with("usage: --quality got '101'")
+    assert refused("in.png -o out.jpg --background #ffffff").starts_with("usage: --background got '#ffffff'")
+    assert refused("in.png -o out.jpg --background fff").starts_with("usage: --background got 'fff'")
+}
+
+test "the command line itself refuses a missing output" {
+    assert refused("in.png").starts_with("cli: ")
+}
