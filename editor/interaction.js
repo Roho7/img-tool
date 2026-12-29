@@ -10,11 +10,6 @@ const SNAP_PX = 6;
 const HANDLE_VEC = { n: [0, -1], ne: [1, -1], e: [1, 0], se: [1, 1], s: [0, 1], sw: [-1, 1], w: [-1, 0], nw: [-1, -1] };
 const IDLE = { type: 'idle' };
 
-// One pointer state at a time:
-//   idle → pressing → dragging | marquee → idle
-//   idle → resizing | rotating | panning → idle
-//   idle → editingText → idle
-// `machine[state][event]` returns the next state, or nothing to stay.
 let state = IDLE;
 let spaceHeld = false;
 let lastMove = null;
@@ -384,7 +379,6 @@ const machine = {
 export const isIdle = () => state.type === 'idle';
 export const isEditing = () => state.type === 'editingText';
 
-// Esc: back out of whatever is in progress, or deselect when nothing is.
 export function escape() {
   if (state.type === 'idle') select([]);
   else dispatch({ type: state.type === 'editingText' ? 'finish' : 'cancel' });
@@ -417,8 +411,6 @@ export function initInteraction() {
   let pending = null;
   let raf = 0;
 
-  // Pointer moves are coalesced to one dispatch per frame, so a gesture writes styles
-  // once per frame however fast the mouse reports.
   const flush = () => {
     cancelAnimationFrame(raf);
     raf = 0;

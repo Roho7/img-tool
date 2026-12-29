@@ -13,7 +13,6 @@ const GEOMETRY = ['x', 'y', 'w', 'h', 'rot'];
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const fmt = (v) => (v == null || Number.isNaN(v) ? '' : String(Math.round(v * 100) / 100));
 
-// One row per number field: how to read it from the selection and how to write it.
 // `c` is { box, cs }: the selection's box and the first layer's computed style.
 const NUMBERS = {
   x: { get: (c) => c.box.x, set: (v) => setBox({ x: v }) },
@@ -260,7 +259,6 @@ function onKeyDown(e) {
   }
 }
 
-// Dragging a field label scrubs its value: 1 per pixel, 10 with Shift.
 function onScrub(e) {
   const label = e.target.closest('[data-scrub]');
   if (!label || e.button !== 0) return;

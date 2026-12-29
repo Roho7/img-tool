@@ -75,7 +75,7 @@ function reselect(keys) {
   select(keys.map((k) => (k.name && order.find((el) => el.getAttribute('data-name') === k.name)) || order[k.index]).filter(Boolean));
 }
 
-// The file changed under us (Claude or another tool wrote it). Disk wins.
+// Disk wins over unsaved local edits.
 async function reloadFromDisk() {
   reloadPending = false;
   const lost = dirty;

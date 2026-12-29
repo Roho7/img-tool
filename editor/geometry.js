@@ -49,9 +49,7 @@ export function handlePoint(g, [hx, hy]) {
   return { x: cx + dx, y: cy + dy };
 }
 
-// Moves handle [hx, hy] (each -1, 0 or 1) of box g0 to canvas point p. The opposite
-// handle stays put, or the center does with fromCenter. `driver` names the axis that
-// sets the scale when the aspect ratio is kept.
+// hx, hy are each -1, 0 or 1. `driver` is the axis that sets the scale under keepAspect.
 export function resizeBox(g0, [hx, hy], p, { keepAspect = false, fromCenter = false, driver = null } = {}) {
   const a = rad(g0.rot || 0);
   const [c0x, c0y] = center(g0);
@@ -76,7 +74,6 @@ export function resizeBox(g0, [hx, hy], p, { keepAspect = false, fromCenter = fa
 }
 
 // targets: [{ v, a, b }] where a..b is the target's extent on the other axis.
-// Returns the offset that lands the nearest candidate on a target, or null.
 export function snap(candidates, targets, threshold) {
   let best = null;
   for (const c of candidates) {

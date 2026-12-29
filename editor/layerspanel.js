@@ -61,7 +61,6 @@ function startRename(r) {
   input.select();
 }
 
-// Drops `el` so that it sits just above the layer shown at panel index `slot`.
 function moveToSlot(el, slot, order) {
   const below = order[slot];
   if (below === el || order[slot - 1] === el) return;

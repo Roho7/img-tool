@@ -18,8 +18,6 @@ let outlinePool = [];
 let guidePool = [];
 let cursorTurn = null;
 
-// Places a box given in canvas pixels. The overlay lives in screen pixels so strokes
-// and handles keep their size at any zoom.
 function place(el, g) {
   const { s, tx, ty } = ed.view;
   const w = g.w * s;
@@ -107,7 +105,7 @@ function renderMarquee() {
   if (ed.marquee) place(marquee, ed.marquee);
 }
 
-// Writes only. Geometry comes from the cache the interaction keeps current.
+// No layout reads: geometry comes from the cache the interaction keeps current.
 export function render() {
   renderSelection();
   renderHover();

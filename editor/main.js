@@ -10,8 +10,6 @@ import { initOverlay } from './overlay.js';
 import { exportDoc, fetchDoc, save, startPolling } from './sync.js';
 import { fit, initView, setZoom } from './view.js';
 
-// Shortcut table. Keys read as [mod+][shift+]key, where mod is Cmd (or Ctrl).
-// `always` shortcuts also fire while a panel field has focus.
 const SHORTCUTS = {
   'mod+z': undo,
   'mod+shift+z': redo,

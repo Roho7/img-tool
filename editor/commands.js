@@ -109,7 +109,7 @@ export function rename(el, name) {
   commit();
 }
 
-// Live style edit on the selection. The caller commits when the edit ends.
+// Does not commit; the caller commits when the edit ends.
 export function setStyle(prop, value) {
   for (const el of ed.selection) {
     if (value === '') el.style.removeProperty(prop);
@@ -119,7 +119,6 @@ export function setStyle(prop, value) {
   emit('live');
 }
 
-// Live geometry edit from the inspector. Images and svg keep their aspect ratio.
 export function setBox(patch) {
   const sel = ed.selection;
   if (sel.length === 1) {

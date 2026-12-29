@@ -47,8 +47,7 @@ export function nameOf(el) {
 export const isLocked = (el) => el.hasAttribute('data-locked');
 export const isHidden = (el) => el.style.visibility === 'hidden';
 
-// A layer's geometry in canvas pixels: the border box (x, y, w, h) rotated by `rot`
-// degrees about its center. The remaining fields say how to write it back to CSS.
+// x, y, w, h: border box in canvas pixels, rotated `rot` degrees about its center.
 function readGeom(el) {
   const cs = ed.iwin.getComputedStyle(el);
   const kind = kindOf(el);
@@ -135,8 +134,8 @@ export function setGeom(el, g) {
   ed.geoms.set(el, g);
 }
 
-// Pins a layer's computed geometry into inline left/top/width/height so a class-based
-// layout (right:, translateX(-50%), width:100%) becomes editable without moving.
+// Inlines computed geometry so a class-based layout (right:, translateX(-50%), width:100%)
+// becomes editable without moving.
 export function freeze(el) {
   let g = geom(el);
   const cs = ed.iwin.getComputedStyle(el);
@@ -202,12 +201,12 @@ export function layerOf(node) {
   return el || null;
 }
 
-// Topmost unlocked layer under a canvas point. The empty part of an svg is not a hit.
 export function hitTest(pt) {
   for (const node of ed.idoc.elementsFromPoint(pt.x + ed.origin.x, pt.y + ed.origin.y)) {
     if (node === ed.canvas) return null;
     const layer = layerOf(node);
     if (!layer || isLocked(layer)) continue;
+    // A hit on the svg element itself is its empty area, not a shape.
     if (layer.localName === 'svg' && node === layer) continue;
     return layer;
   }
@@ -243,8 +242,7 @@ function syncAttributes(from, to) {
   for (const { name, value } of from.attributes) if (to.getAttribute(name) !== value) to.setAttribute(name, value);
 }
 
-// Swaps the canvas content while keeping every element that still matches, so images
-// do not reload and nothing flashes.
+// Keeps every element that still matches, so images do not reload and nothing flashes.
 export function morph(html, style) {
   const tpl = ed.idoc.createElement('template');
   tpl.innerHTML = html;
@@ -276,7 +274,6 @@ export function morph(html, style) {
 export function restore(snap) {
   morph(snap.html, snap.style);
   const order = layers();
-  // Layers that survived stay selected. Otherwise fall back to what the snapshot had.
   const kept = ed.selection.filter((el) => el.isConnected);
   ed.selection = (kept.length ? kept : snap.sel.map((i) => order[i])).filter((el) => el && !isLocked(el));
   emit('doc');
@@ -292,8 +289,7 @@ export function serialize() {
   return ed.source.prefix + clone.outerHTML + ed.source.suffix;
 }
 
-// Loads /doc/index.html in a new iframe and swaps it in once it has painted, so a
-// reload never shows a blank frame.
+// Swaps the new iframe in only once it has painted, so a reload never shows a blank frame.
 export async function mount() {
   const stage = document.getElementById('stage');
   const iframe = document.createElement('iframe');
